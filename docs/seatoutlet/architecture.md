@@ -89,7 +89,7 @@ Step by step:
    Stale limits: event lists/details 2 h (`TN_STALE_LISTING`, `inc/tn-listing-copy.php:11`), stored event copies 24 h (`TN_LISTING_COPY_TTL`, `:23`), reference data 14 days (`TN_STALE_ON_ERROR`, `:8`). Breaker base period 20 s (`TN_BREAKER_SECONDS`, `functions.php:378`).
 7. **Fallbacks when data cannot be fetched.** A page that rendered fully is stored gzipped under `cache/pages/` (`soSnapshotStore()`, `functions.php:3431`). `renderUnavailablePage()` (`functions.php:2907`) serves that snapshot; without one the page answers 503 with `Retry-After`. Event pages also fall back to `tn_event_snapshot` and `tn_bulk_events` rows (Unverified detail from `docs/reliability.md`; tables Verified in `db/migrations/0048_tn_event_snapshot.sql`, `0050_tn_bulk_events.sql`).
 8. **Layout.** `header.php` (meta, CSP nonce, GTM, consent default) and `footer.php` (scripts chosen by URL path, Google Places loader) wrap the body.
-9. **After the response** (PHP-FPM `fastcgi_finish_request`): stale refreshes, `soTopPerformersMaybeRun`, `soAutoMigrateMaybeRun`, `soSitemapMaybeRun`, `imageWorkerMaybeRun` (`functions.php:6982-6985`), Wikipedia bio fetch (`functions.php:1519-1529`). Details: [integrations-and-jobs.md](integrations-and-jobs.md#web-triggered-background-work).
+9. **After the response** (PHP-FPM `fastcgi_finish_request`): stale refreshes, `soTopPerformersMaybeRun`, `soAutoMigrateMaybeRun`, `soSitemapMaybeRun`, `imageWorkerMaybeRun` (`functions.php:6982-6985`), Wikipedia bio fetch (`functions.php:1519-1529`). Details: [integrations-and-jobs.md](integrations-and-jobs.md#5-web-triggered-background-work).
 
 ## 4. Environments
 

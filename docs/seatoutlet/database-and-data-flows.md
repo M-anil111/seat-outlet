@@ -12,7 +12,7 @@ Related: [README](README.md) · [Architecture](architecture.md) · [API referenc
 
 - SeatOutlet runs **one MariaDB/MySQL database per install**, accessed through PHP's `mysqli` extension with hand-written prepared statements. There is no ORM. **Verified**: `db/config.php:65-84`.
 - SeatOutlet does **not** own the ticket catalog, inventory, prices, orders, payments or buyer accounts. TicketNetwork (TN) owns all of them. The database holds content (blog, page rules, FAQ), marketing and support data (leads, alerts, contact messages), and **copies** of TN data kept for resilience and clean URLs. **Verified**: section 4.
-- The live and beta installs share **one database**. Beta's deploy applies the migrations; live runs with `DEPLOY_MIGRATE=0`. **Unverified**: `docs/production-safeguards.md:450` (server config is not in the repository).
+- The live and beta installs share **one database**. Beta's deploy applies the migrations; live runs with `DEPLOY_MIGRATE=0`. **Unverified**: `docs/production-safeguards.md:50` (server config is not in the repository).
 - 23 tables survive at this commit: 22 from `db/migrations/` plus `schema_migrations`. Four account tables were created by migration 0047 and dropped by migration 0049.
 
 ## 2. Engines and access layer
@@ -116,11 +116,11 @@ Created `0005_bios_images_keywords_newsletter.sql:12`. Columns: `ID` int PK; `pe
 Readers and writers: `get_bio()` (`functions.php:1580`), `set_bio()` (`functions.php:1560`), and `soBioQueueFetch()` (`functions.php:1519`), which fetches from Wikipedia.
 
 #### `keywords`: legacy search-result cache
-Created `0005_...sql:36`. Columns: `ID` PK; `keyword` varchar(255), unique; `results` mediumtext; `created_at`, `updated_at`.
+Created `0005_bios_images_keywords_newsletter.sql:36`. Columns: `ID` PK; `keyword` varchar(255), unique; `results` mediumtext; `created_at`, `updated_at`.
 `get_keyword()` and `set_keyword()` exist (`functions.php:3725`, `functions.php:3700`), but no code calls either one. **Inferred**: the table is unused at this commit.
 
 #### `newsletter_leads`: legacy sign-ups (superseded)
-Created `0005_...sql:49`. Columns: `ID`, `first_name`, `last_name`, `email` (unique), `created_at`, `page_url`, `ip_address` varchar(45), `country`, `browser`.
+Created `0005_bios_images_keywords_newsletter.sql:49`. Columns: `ID`, `first_name`, `last_name`, `email` (unique), `created_at`, `page_url`, `ip_address` varchar(45), `country`, `browser`.
 Migration 0014 copied its rows into `leads` (`0014_leads.sql:46-48`) and left the table in place. No PHP code reads it any more (**Verified**: no matches outside migrations). It still holds **raw IP addresses** (see [security-and-access.md](security-and-access.md)).
 
 #### `url_slugs`: clean-URL registry
@@ -138,7 +138,7 @@ Keys: `PRIMARY (type, ext_id)`, `UNIQUE url_slugs_type_slug (type, slug)`.
 Readers and writers: `inc/slugs.php` (`soSlug()` INSERT IGNORE at `inc/slugs.php:207`, `soSlugResolve()` at `inc/slugs.php:319`). `soSlugRegistryMissing()` (`inc/slugs.php:65`) answers **503** instead of 404 when the table holds fewer than `SO_SLUG_MIN_ROWS` rows of a type.
 
 #### `images`: entity image registry and resolve queue
-Created `0005_...sql:23`. Altered by `0008_images_provenance.sql:23`, `0030_images_store_key.sql:8`, `0038_images_updated_at.sql:4` and `0054_images_created_at.sql:5`. Migrations 0038 and 0054 re-add `updated_at` and `created_at` for databases whose `images` table existed before 0005 (`0038:1-3`, `0054:1-4`).
+Created `0005_bios_images_keywords_newsletter.sql:23`. Altered by `0008_images_provenance.sql:23`, `0030_images_store_key.sql:8`, `0038_images_updated_at.sql:4` and `0054_images_created_at.sql:5`. Migrations 0038 and 0054 re-add `updated_at` and `created_at` for databases whose `images` table existed before 0005 (`0038:1-3`, `0054:1-4`).
 
 | Column | Type | Null / default |
 |---|---|---|
@@ -208,7 +208,7 @@ Keys: `KEY` on `starts_local`, `venue_id`, `city_id`, `category_path(100)`, `see
 Writer: `cron/tn-bulk-import.php` (insert SQL built in `inc/tn-bulk.php:152`; delete at `cron/tn-bulk-import.php:220`). Readers: `inc/tn-bulk-read.php` (listing and event fallback, `tnBulkFallback()` at `inc/tn-bulk-read.php:314`), `inc/event-redirects.php`.
 
 #### `tn_bulk_state`: bulk import progress
-Created `0050_...sql:46`. Columns: `name` varchar(40) PK; `value` varchar(255); `updated_at`.
+Created `0050_tn_bulk_events.sql:46`. Columns: `name` varchar(40) PK; `value` varchar(255); `updated_at`.
 Keys used include `last_full_count`, `last_full_ok`, `last_full_start` and `last_error` (`cron/tn-bulk-import.php:205-230`). Readers: `inc/tn-bulk-read.php:32`, `ajax/health.php:86`.
 
 #### `event_redirects`: where a removed event URL should go
