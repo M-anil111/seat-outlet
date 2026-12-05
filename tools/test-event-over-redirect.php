@@ -46,6 +46,12 @@ soEventRememberMany([$ev(9100205, 'Zq No Date', '')], 'bulk');
 MYSQLI->query("UPDATE event_redirects SET event_date = NULL WHERE event_id = 9100205");
 eoCheck('a row without a date is not known over', soEventKnownOver(9100205), null);
 
+// The redirect address: a visitor gets the notice, a search crawler the bare address.
+eoCheck('a visitor keeps the notice', soEventNoticeLocation('/artist/x-1', 'event-past', 'Mozilla/5.0 Chrome/120'), '/artist/x-1?so_notice=event-past');
+eoCheck('Googlebot gets none', soEventNoticeLocation('/artist/x-1', 'event-past', 'Mozilla/5.0 (compatible; Googlebot/2.1)'), '/artist/x-1');
+eoCheck('Bingbot gets none', soEventNoticeLocation('/artist/x-1', 'event-gone', 'Mozilla/5.0 (compatible; bingbot/2.0)'), '/artist/x-1');
+eoCheck('an empty user agent is a visitor', soEventNoticeLocation('/artist/x-1', 'event-past', ''), '/artist/x-1?so_notice=event-past');
+
 // The gate in header.php uses it, before and after the lookup.
 $h = (string) file_get_contents($root . '/header.php');
 eoCheck('header.php checks the remembered date before the lookup', strpos($h, 'soEventKnownOver($soEvId)') !== false && strpos($h, 'soEventKnownOver($soEvId)') < strpos($h, 'getTnEventById($soEvId, true)'), true);
@@ -61,21 +67,27 @@ foreach (['CONSUMER_KEY', 'CONSUMER_SECRET', 'GAPI_KEY', 'AWS_ACCESS_KEY', 'AWS_
 $port = 8400 + random_int(0, 80);
 $proc = proc_open('exec env ' . $env . 'php -S 127.0.0.1:' . $port . ' ' . escapeshellarg($router), [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
 usleep(900000);
-$get = function (string $path) use ($port) {
-    $ctx = stream_context_create(['http' => ['timeout' => 40, 'ignore_errors' => true, 'follow_location' => 0, 'max_redirects' => 0]]);
+$get = function (string $path, string $ua = 'Mozilla/5.0 (Windows NT 10.0) Chrome/120') use ($port) {
+    $ctx = stream_context_create(['http' => ['user_agent' => $ua, 'timeout' => 40, 'ignore_errors' => true, 'follow_location' => 0, 'max_redirects' => 0]]);
     @file_get_contents('http://127.0.0.1:' . $port . $path, false, $ctx);
-    $code = 0; $loc = '';
+    $code = 0; $loc = ''; $GLOBALS['eoVary'] = '';
     foreach ($http_response_header ?? [] as $hd) {
         if (preg_match('#^HTTP/\S+ (\d{3})#', $hd, $m)) $code = (int) $m[1];
         if (stripos($hd, 'Location:') === 0) $loc = trim(substr($hd, 9));
+        if (stripos($hd, 'Vary:') === 0) $GLOBALS['eoVary'] .= ' ' . strtolower(trim(substr($hd, 5)));
     }
     return [$code, $loc];
 };
 [$c1, $l1] = $get('/event/zq-over-old-9100201');
-eoCheck('over for weeks, budget used up: 302, not 503', $c1, 302);
+eoCheck('over for weeks, performer known, budget used up: a permanent 301, not a 503', $c1, 301);
 eoCheck('it goes to the performer page, marked as a past event', strpos($l1, '/artist/') === 0 && strpos($l1, 'so_notice=event-past') !== false, true);
+eoCheck('the redirect says Vary: User-Agent (its address depends on the visitor)', strpos($GLOBALS['eoVary'], 'user-agent') !== false, true);
+[$c1b, $l1b] = $get('/event/zq-over-old-9100201', 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)');
+eoCheck('a search crawler gets the same 301 to the bare performer address (no ?so_notice)', [$c1b, strpos($l1b, '/artist/') === 0, strpos($l1b, '?') === false], [301, true, true]);
+eoCheck('the crawler redirect says Vary: User-Agent too', strpos($GLOBALS['eoVary'], 'user-agent') !== false, true);
 [$c2, $l2] = $get('/event/zq-over-recent-9100202');
 eoCheck('over two days ago, lookup refused: 302 to the performer page, not 503', [$c2, strpos($l2, '/artist/') === 0], [302, true]);
+eoCheck('the 302 says Vary: User-Agent as well', strpos($GLOBALS['eoVary'], 'user-agent') !== false, true);
 [$c3] = $get('/event/zq-upcoming-9100203');
 eoCheck('an upcoming event whose lookup is refused still answers 503 (retry later)', $c3, 503);
 [$c4] = $get('/event/zq-never-seen-9100298');

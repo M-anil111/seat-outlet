@@ -411,7 +411,13 @@ jobs:
           if (is_file($f)) { $_SERVER['SCRIPT_NAME'] = rtrim($p, '/') . '.php'; require $f; return true; }
           return false;
           ROUTER
-          nohup php -S 127.0.0.1:8161 -t "$GITHUB_WORKSPACE" /tmp/csp-router.php > /tmp/csp-site.log 2>&1 &
+          # The runner has placeholder ticket API keys, so a call can only fail, but a slow or unreachable ticket API made every page take
+          # 30+ seconds here (5 Dec 2026: each page.goto timed out, the warm-up request alone took 36 s). A private call budget with no tokens
+          # in it keeps the page's menu off the network: it answers from the local copy, as it does when the real budget is used up.
+          mkdir -p /tmp/csp-budget
+          echo "{\"tokens\":0,\"t\":$(date +%s)}" > /tmp/csp-budget/tn_bucket.json
+          # Four workers: one request that waits on the budget no longer holds up the page assets and the next page (the single process queued them).
+          PHP_CLI_SERVER_WORKERS=4 TN_CALLS_PER_SECOND=0.00001 TN_BUDGET_DIR=/tmp/csp-budget nohup php -S 127.0.0.1:8161 -t "$GITHUB_WORKSPACE" /tmp/csp-router.php > /tmp/csp-site.log 2>&1 &
           for i in $(seq 1 20); do curl -fsS -o /dev/null http://127.0.0.1:8161/privacy-policy && break; sleep 1; done
           curl -fsS -o /dev/null http://127.0.0.1:8161/privacy-policy
 

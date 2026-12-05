@@ -22,7 +22,12 @@ function soRlLimit(string $userAgent = ''): int {
     $env = getenv('SO_RL_PER_MIN');
     $base = ($env === false || $env === '') ? 120 : max(0, (int) $env);
     if ($base === 0) return 0;
-    return preg_match('/googlebot|bingbot|duckduckbot|applebot|yandexbot|baiduspider|slurp/i', $userAgent) ? $base * 3 : $base;
+    return soIsSearchCrawler($userAgent) ? $base * 3 : $base;
+}
+
+/** True when the user agent names a search engine crawler (a fake name only claims what a real crawler gets: no banner, a clean redirect address). */
+function soIsSearchCrawler(string $userAgent): bool {
+    return (bool) preg_match('/googlebot|bingbot|duckduckbot|applebot|yandexbot|baiduspider|slurp/i', $userAgent);
 }
 
 /**
