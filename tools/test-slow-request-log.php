@@ -48,7 +48,8 @@ $serve = function (string $extraEnv, string $path) use ($router): array {
     if ($sock) fclose($sock);
     if ($port <= 0) { echo "FAIL could not find a free port\n"; return [0, []]; }
     $err = sys_get_temp_dir() . '/so-slowlog-err-' . getmypid() . '-' . $port . '.log';
-    $env = $extraEnv . ' SO_SLUG_MIN_ROWS=-1 SO_AUTO_MIGRATE=0 ';
+    $env = $extraEnv . ' SO_SLUG_MIN_ROWS=-1 SO_AUTO_MIGRATE=0 TN_CALLS_PER_SECOND=0.00001 ';   // a call budget of nothing: the page's menu never waits on the network (a slow or unreachable ticket API made this request outlast the 40 s client timeout on CI)
+    
     foreach (['CONSUMER_KEY', 'CONSUMER_SECRET', 'GAPI_KEY', 'AWS_ACCESS_KEY', 'AWS_SECRET_KEY', 'RECAPTCHA_SECRET_KEY'] as $k) { if ((string) getenv($k) === '') $env .= $k . '=test-placeholder '; }
     $proc = proc_open('exec env ' . $env . 'php -S 127.0.0.1:' . $port . ' ' . escapeshellarg($router), [1 => ['file', '/dev/null', 'w'], 2 => ['file', $err, 'w']], $pipes);
     $up = false;   // wait until the server accepts connections (up to 15 s), not a fixed pause

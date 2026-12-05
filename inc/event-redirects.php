@@ -140,8 +140,11 @@ function soEventKnownOver(int $eventId, ?int $now = null): ?array {
  * The Location for a finished or removed event's redirect. A visitor gets "?so_notice=<notice>" so the page can say why they landed there;
  * a search crawler gets the bare address, because each "?so_notice=" address is another URL for the same page that Search Console then
  * lists as "Alternate page with proper canonical" or "Crawled, not indexed", and the crawler spends a request on it.
+ * The address now depends on the user agent, so the response says "Vary: User-Agent": a shared cache (the nginx page cache, Cloudflare, a
+ * browser) must not hand the crawler's bare address to a visitor or the reverse. Every caller sends the redirect right after this call.
  */
 function soEventNoticeLocation(string $destination, string $notice, string $userAgent): string {
+    if (PHP_SAPI !== 'cli' && !headers_sent()) header('Vary: User-Agent', false);
     return soIsSearchCrawler($userAgent) ? $destination : $destination . '?so_notice=' . $notice;
 }
 

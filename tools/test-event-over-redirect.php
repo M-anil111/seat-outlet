@@ -70,16 +70,18 @@ usleep(900000);
 $get = function (string $path, string $ua = 'Mozilla/5.0 (Windows NT 10.0) Chrome/120') use ($port) {
     $ctx = stream_context_create(['http' => ['user_agent' => $ua, 'timeout' => 40, 'ignore_errors' => true, 'follow_location' => 0, 'max_redirects' => 0]]);
     @file_get_contents('http://127.0.0.1:' . $port . $path, false, $ctx);
-    $code = 0; $loc = '';
+    $code = 0; $loc = ''; $GLOBALS['eoVary'] = '';
     foreach ($http_response_header ?? [] as $hd) {
         if (preg_match('#^HTTP/\S+ (\d{3})#', $hd, $m)) $code = (int) $m[1];
         if (stripos($hd, 'Location:') === 0) $loc = trim(substr($hd, 9));
+        if (stripos($hd, 'Vary:') === 0) $GLOBALS['eoVary'] .= ' ' . strtolower(trim(substr($hd, 5)));
     }
     return [$code, $loc];
 };
 [$c1, $l1] = $get('/event/zq-over-old-9100201');
 eoCheck('over for weeks, performer known, budget used up: a permanent 301, not a 503', $c1, 301);
 eoCheck('it goes to the performer page, marked as a past event', strpos($l1, '/artist/') === 0 && strpos($l1, 'so_notice=event-past') !== false, true);
+eoCheck('the redirect says Vary: User-Agent (its address depends on the visitor)', strpos($GLOBALS['eoVary'], 'user-agent') !== false, true);
 [$c1b, $l1b] = $get('/event/zq-over-old-9100201', 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)');
 eoCheck('a search crawler gets the same 301 to the bare performer address (no ?so_notice)', [$c1b, strpos($l1b, '/artist/') === 0, strpos($l1b, '?') === false], [301, true, true]);
 [$c2, $l2] = $get('/event/zq-over-recent-9100202');
