@@ -71,13 +71,16 @@ include_once 'functions.php';
         // those pages used to wait for the call, and answered 503 when the call budget refused it (Search Console: thousands of "Server error (5xx)").
         $soEvOver = $soEvId > 0 ? soEventKnownOver($soEvId) : null;
         if ($soEvOver !== null && $soEvOver['age'] > SO_EVENT_OVER_SKIP_DAYS * 86400) {
-            header('Location: ' . soEventRedirectDestination($soEvOver['performer_id'], $soEvOver['performer_name'], $soEvOver['category_path']) . '?so_notice=event-past', true, 302);
+            // Over for more than a week and the performer is known: permanent. Search engines then drop the event URL and stop asking for it
+            // (a 302 is re-requested for months). Without a known performer it stays temporary: the destination is only a category or index page.
+            $soEvTo = soEventRedirectDestination($soEvOver['performer_id'], $soEvOver['performer_name'], $soEvOver['category_path']);
+            header('Location: ' . soEventNoticeLocation($soEvTo, 'event-past', (string) ($_SERVER['HTTP_USER_AGENT'] ?? '')), true, strpos($soEvTo, '/artist/') === 0 ? 301 : 302);
             exit;
         }
         $soEvCheck = $soEvId > 0 ? getTnEventById($soEvId, true) : null;   // true: the catalog copy may answer when the live lookup cannot (event.php asks the same way); without it a copy-served page was sent as a 503
         if ($soEvCheck !== null && tnEntityUnavailable($soEvCheck) && $soEvOver !== null) {
             // TicketNetwork did not answer, and the event is known to be over: the performer page, not a 503.
-            header('Location: ' . soEventRedirectDestination($soEvOver['performer_id'], $soEvOver['performer_name'], $soEvOver['category_path']) . '?so_notice=event-past', true, 302);
+            header('Location: ' . soEventNoticeLocation(soEventRedirectDestination($soEvOver['performer_id'], $soEvOver['performer_name'], $soEvOver['category_path']), 'event-past', (string) ($_SERVER['HTTP_USER_AGENT'] ?? '')), true, 302);
             exit;
         }
         // TicketNetwork did not answer, but the fresh catalog copy shows the event is no longer on sale: the same answer TicketNetwork gives
@@ -97,7 +100,7 @@ include_once 'functions.php';
                 $soTo = soEventRedirectTarget(null, $soEvId);
                 if ($soTo !== '/buy-tickets-online') {
                     // A removed event with a known performer or category: say so on the page we send the visitor to.
-                    header('Location: ' . $soTo . '?so_notice=event-gone', true, strpos($soTo, '/artist/') === 0 ? 301 : 302);   // permanent only when we know the performer
+                    header('Location: ' . soEventNoticeLocation($soTo, 'event-gone', (string) ($_SERVER['HTTP_USER_AGENT'] ?? '')), true, strpos($soTo, '/artist/') === 0 ? 301 : 302);   // permanent only when we know the performer
                     exit;
                 }
                 // Nothing remembered about it: a real 404 (the page below offers search and browse links), not a silent redirect.
@@ -112,7 +115,7 @@ include_once 'functions.php';
         } elseif (soEventIsOver($soEvCheck)) {
             // Over: the performer's page lists what is still on sale. Temporary (302): the next date of a tour may reuse the performer page, the event page itself is gone.
             $soTo = soEventRedirectTarget($soEvCheck, $soEvId);
-            header('Location: ' . $soTo . '?so_notice=event-past', true, 302);
+            header('Location: ' . soEventNoticeLocation($soTo, 'event-past', (string) ($_SERVER['HTTP_USER_AGENT'] ?? '')), true, 302);
             exit;
         } else {
             // One canonical URL per event: lowercase "name-id" slug. The id is what identifies the event; any other spelling of the name 301s here.

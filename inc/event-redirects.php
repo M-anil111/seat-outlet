@@ -136,6 +136,15 @@ function soEventKnownOver(int $eventId, ?int $now = null): ?array {
     return ['performer_id' => (int) $row['performer_id'], 'performer_name' => (string) $row['performer_name'], 'category_path' => (string) $row['category_path'], 'age' => $age];
 }
 
+/**
+ * The Location for a finished or removed event's redirect. A visitor gets "?so_notice=<notice>" so the page can say why they landed there;
+ * a search crawler gets the bare address, because each "?so_notice=" address is another URL for the same page that Search Console then
+ * lists as "Alternate page with proper canonical" or "Crawled, not indexed", and the crawler spends a request on it.
+ */
+function soEventNoticeLocation(string $destination, string $notice, string $userAgent): string {
+    return soIsSearchCrawler($userAgent) ? $destination : $destination . '?so_notice=' . $notice;
+}
+
 /** Days after which an event remembered as over redirects without asking TicketNetwork first (a younger one is still checked, in case it was rescheduled). */
 const SO_EVENT_OVER_SKIP_DAYS = 7;
 
