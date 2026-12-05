@@ -84,8 +84,10 @@ eoCheck('it goes to the performer page, marked as a past event', strpos($l1, '/a
 eoCheck('the redirect says Vary: User-Agent (its address depends on the visitor)', strpos($GLOBALS['eoVary'], 'user-agent') !== false, true);
 [$c1b, $l1b] = $get('/event/zq-over-old-9100201', 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)');
 eoCheck('a search crawler gets the same 301 to the bare performer address (no ?so_notice)', [$c1b, strpos($l1b, '/artist/') === 0, strpos($l1b, '?') === false], [301, true, true]);
+eoCheck('the crawler redirect says Vary: User-Agent too', strpos($GLOBALS['eoVary'], 'user-agent') !== false, true);
 [$c2, $l2] = $get('/event/zq-over-recent-9100202');
 eoCheck('over two days ago, lookup refused: 302 to the performer page, not 503', [$c2, strpos($l2, '/artist/') === 0], [302, true]);
+eoCheck('the 302 says Vary: User-Agent as well', strpos($GLOBALS['eoVary'], 'user-agent') !== false, true);
 [$c3] = $get('/event/zq-upcoming-9100203');
 eoCheck('an upcoming event whose lookup is refused still answers 503 (retry later)', $c3, 503);
 [$c4] = $get('/event/zq-never-seen-9100298');
