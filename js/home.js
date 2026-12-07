@@ -59,7 +59,27 @@ function soEsc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, functi
       await window.soBatchLoadImages(container, '.event-dynamic-image', () => loadToken === currentLoadToken);
     }
 
-    window.loadLocationCategory = async function(tabId, type, loc1, loc2) {
+    // The page asks for the same list twice at start when the visitor has no saved place and the address lookup finds none (the national list, then
+    // "no place" again). The second identical request is the first one's answer: while the first is on its way it waits for it, and for 1.5 seconds
+    // after the first has answered it is skipped, instead of fetching and starting Slick again. Any different list (another tab, a new place)
+    // goes through as before and ends the skipping, so going A, B, A always fetches A again; a failed list is never skipped (Try Again works).
+    let listInFlight = { key: '', promise: null };
+    let listDone = { key: '', at: 0 };
+    window.loadLocationCategory = function(tabId, type, loc1, loc2) {
+      const key = [tabId, type, loc1, loc2].join('|');
+      if (listInFlight.promise && listInFlight.key === key) return listInFlight.promise;
+      if (listDone.key === key && Date.now() - listDone.at < 1500) return Promise.resolve();
+      if (listDone.key !== key) listDone = { key: '', at: 0 };
+      const promise = loadLocationCategoryNow(tabId, type, loc1, loc2).then(function (ok) {
+        if (ok) listDone = { key: key, at: Date.now() };
+      }).finally(function () {
+        if (listInFlight.promise === promise) listInFlight = { key: '', promise: null };
+      });
+      listInFlight = { key: key, promise: promise };
+      return promise;
+    };
+
+    async function loadLocationCategoryNow(tabId, type, loc1, loc2) {
 
       const selector = '#' + tabId + ' .custom-slider';
       const container = document.querySelector(selector);
@@ -74,8 +94,11 @@ function soEsc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, functi
         `&loc2=${encodeURIComponent(loc2)}`;
         
       container.classList.add('skeleton-loading');
+      // Placeholder cards stay a plain flex row (.custom-slider:not(.slick-initialized), the same box the server printed): Slick measures every slide
+      // with a forced layout, so it is started once, on the real cards, not on placeholders that are replaced a moment later.
+      const $before = $(selector);
+      if ($before.hasClass('slick-initialized')) { $before.slick('unslick'); }
       container.innerHTML = generateEventSkeleton(4);
-      initSlider(selector);
 
       try {
         const res = await fetch(ajaxUrl);
@@ -89,20 +112,19 @@ function soEsc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, functi
             $slider.slick('unslick');
           }
           container.innerHTML = '<p class="text-center">No events found</p>';
-          return;
+          return true;   // an empty list is an answer too: an identical repeat right after it is skipped like any other
         }
   
+        // One Slick start on the real cards (it was: start on placeholders, remove them, add the cards, set the position: three measuring passes).
         const $slider = $(selector);
-        if (!$slider.hasClass('slick-initialized')) {
-          initSlider(selector);
+        if ($slider.hasClass('slick-initialized')) {
+          $slider.slick('unslick');
         }
-  
-        const newHtml = buildCards(data);
-        $slider.slick('slickRemove', null, null, true);  
-        $slider.slick('slickAdd', newHtml);
+        container.innerHTML = buildCards(data);
         container.classList.remove('skeleton-loading');
-        $slider.slick('setPosition');
-  
+        initSlider(selector);
+        return true;
+
       } catch (err) {
         const $slider = $(selector);
         if ($slider.hasClass('slick-initialized')) {
@@ -120,6 +142,7 @@ function soEsc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, functi
             window.loadLocationCategory(tabId, type, loc1, loc2);
           });
         }
+        return false;   // a failed list is never recorded as answered, so it is never skipped
       }
 
     }
@@ -144,10 +167,6 @@ function soEsc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, functi
       window.locationReady = true;
       const { mode, data } = detectLocationMode();  
       reloadActiveTab(mode, data);
-
-      setTimeout(() => {
-        $('.slick-slider').slick('setPosition');
-      }, 100);
     })();
 
     function detectLocationMode() {
