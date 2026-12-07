@@ -5769,6 +5769,11 @@ function renderArtistLocationPage(string $dimension, string $urlPrefix): void {
             'answer'   => str_replace($tokens, $values, $faq['answer']),
         ];
     }, $faqsRaw);
+    // Up to ten questions: the stored ones, then the ones the dates listed here answer.
+    $faqs = array_map(fn($qa) => ['question' => $qa[0], 'answer' => $qa[1]], soPageFaqMerge(
+        array_map(fn($f) => [$f['question'], $f['answer']], $faqs),
+        $total_count > 0 ? soPageFaqs(['name' => $artistName . ' in ' . $locationLabel, 'events' => $events, 'kind' => 'location', 'noun' => (string) ($noun['noun'] ?? 'events')]) : [],
+        10));
 
     // --- SEO: computed before including header.php so the <head> can use real data ---
     // Spec: this page owns "<Performer> Concert Tickets in <City>" (Tickets in <City> for sports, shows and festivals); the dated event pages
@@ -5835,6 +5840,7 @@ function renderArtistLocationPage(string $dimension, string $urlPrefix): void {
                     <div class="col-sm-12 col-md-8 left-bar">
                         <div class="list-category-bg py-4">
                             <h2 class="so-heading fw-bold fs-4 mb-3 text-black">Buy <?php echo htmlspecialchars("$soTix $soPrep $locationLabel", ENT_QUOTES, 'UTF-8'); ?></h2>
+                            <?php echo soUrgencyStripHtml($events); ?>
                             <?php if (!empty($events)) { soRenderDateStrip(['mode' => 'events', 'noun' => $artistName . ' in ' . $locationLabel]); ?>
                                 <div id="eventsSection" class="section-artist-content event-row-all">
                                     <?php foreach ($events as $event) {
@@ -6099,6 +6105,11 @@ function renderCategoryLocationPage(string $categoryKey, string $categoryLabel, 
             'answer'   => str_replace(['[category]', '[location]'], [$categoryLabel, $locationLabel], $faq['answer']),
         ];
     }, $faqsRaw);
+    // Up to ten questions: the stored ones, then the ones the dates listed here answer.
+    $faqs = array_map(fn($qa) => ['question' => $qa[0], 'answer' => $qa[1]], soPageFaqMerge(
+        array_map(fn($f) => [$f['question'], $f['answer']], $faqs),
+        $total_count > 0 ? soPageFaqs(['name' => $categoryLabel . ' in ' . $locationLabel, 'events' => $events, 'kind' => 'location', 'noun' => 'events']) : [],
+        10));
 
     // --- SEO: computed before including header.php so the <head> can use real data ---
     // Keyword per category, from search data: "concerts in dallas" (27k/month) beats "concert tickets in dallas", so the phrase leads.
@@ -6141,6 +6152,7 @@ function renderCategoryLocationPage(string $categoryKey, string $categoryLabel, 
                 <div class="row mt-3 gap-5 gap-md-2 gap-lg-4 gap-xl-5 gap-xxl-5">
                     <div class="col-sm-12 col-md-8 left-bar">
                         <div class="list-category-bg py-4">
+                            <?php echo soUrgencyStripHtml($events); ?>
                             <?php if (!empty($events)) { soRenderDateStrip(['mode' => 'events', 'noun' => $categoryLabel . ' in ' . $locationLabel]); ?>
                                 <div id="eventsSection" class="section-artist-content event-row-all">
                                     <?php foreach ($events as $event) {
@@ -6976,6 +6988,7 @@ require_once __DIR__ . '/inc/page-hero.php';   // soPageHero(): the one page hea
 require_once __DIR__ . '/inc/listing.php';  // listing rows, festival grouping, empty states, price filter
 require_once __DIR__ . '/inc/feed-artists.php';  // the artists performing near you (category and hub pages)
 require_once __DIR__ . '/inc/side-panel.php';  // right-hand column tools: next up, quick filters, quick find
+require_once __DIR__ . '/inc/page-content.php';  // facts, questions and the urgency strip built from the events a page lists
 require_once __DIR__ . '/inc/date-strip.php';  // the row of day pills under the header of every events list
 require_once __DIR__ . '/inc/entity-pages.php';     // strict ids, canonical redirects, zero-event bookkeeping
 require_once __DIR__ . '/inc/css-groups.php';        // soCssBundleFiles(): the stylesheet files for this page type

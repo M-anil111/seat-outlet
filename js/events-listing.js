@@ -933,3 +933,24 @@ document.addEventListener('click', function (e) {
   box.addEventListener('keydown', function (e) { if (e.key === 'Enter') e.preventDefault(); });
   if (window.MutationObserver) new MutationObserver(function () { if (box.value.trim()) apply(); }).observe(list, { childList: true });
 })();
+
+/* How soon the next date is (the "Soonest on this page" card and the urgency strip, inc/side-panel.php and inc/page-content.php). Pages are cached, and a
+   stored copy can be served for days, so the server prints only the absolute date; this says Today, Tomorrow or In N days for the visitor's own calendar
+   day, sets the urgency tone, and hides a card whose date has already passed. Without scripting the absolute date stays, which is never wrong. */
+(function () {
+  var els = document.querySelectorAll('[data-so-when-date]');
+  if (!els.length) return;
+  var DAY = 86400000, d0 = new Date(), today = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate());
+  Array.prototype.forEach.call(els, function (el) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(el.getAttribute('data-so-when-date') || '');
+    if (!m) return;
+    var days = Math.round((new Date(+m[1], +m[2] - 1, +m[3]) - today) / DAY);
+    if (days < 0) { el.style.display = 'none'; return; }
+    var tone = days <= 1 ? 'now' : (days <= 7 ? 'week' : 'later');
+    el.className = el.className.replace(/\bso-(next|urgent)--(now|week|later)\b/g, 'so-$1--' + tone);
+    var when = el.querySelector('[data-so-when]');
+    if (when && days <= 30) when.textContent = days === 0 ? 'Today' : (days === 1 ? 'Tomorrow' : 'In ' + days + ' days');
+    var cta = el.querySelector('[data-so-cta]');
+    if (cta && days <= 1) cta.textContent = days === 0 ? 'Get tickets for today' : 'Get tickets for tomorrow';
+  });
+})();

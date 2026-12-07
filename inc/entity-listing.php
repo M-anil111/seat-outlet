@@ -172,10 +172,11 @@ function soRenderEntityListing(array $c): void {
                     <?php if ($total > 0 && $kind !== 'venue') {
                         $vn = array_column($top['venues'], 'name');
                         ?>
-                        <p class="so-ent-intro">Seat Outlet lists <?php echo $h(soCountWord($total, 'upcoming event')); ?> in <?php echo $h($label); ?><?php if ($vn) { ?>, including dates at <?php echo $h(implode(', ', array_slice($vn, 0, 3))); ?><?php } ?>. Choose a date to compare seats and prices, then check out securely with our 100% guarantee.</p>
+                        <p class="so-ent-intro">Seat Outlet lists <?php echo $h(soCountWord($total, 'upcoming event')); ?> in <?php echo $h($label); ?><?php if ($vn) { ?>, including dates at <?php echo $h(implode(', ', array_slice($vn, 0, 3))); ?><?php } ?>. Choose a date to compare seats and prices, then check out securely with our 100% guarantee. <?php echo $h(soPageFactsSentence($events, 'in ' . $label)); ?></p>
                     <?php } elseif ($total > 0) { ?>
-                        <p class="so-ent-intro">Seat Outlet lists <?php echo $h(soCountWord($total, 'upcoming event')); ?> at <?php echo $h($name); ?><?php if ($next) { ?>. The next is <a href="/event/<?php echo $h(soEventSlug($next)); ?>"><?php echo $h($next['text']['name'] ?? ''); ?></a> on <?php echo $h(date('F j, Y', strtotime((string) ($next['date']['date'] ?? 'now')))); ?><?php } ?>. Compare seats and prices for each date before you buy.</p>
+                        <p class="so-ent-intro">Seat Outlet lists <?php echo $h(soCountWord($total, 'upcoming event')); ?> at <?php echo $h($name); ?><?php if ($next) { ?>. The next is <a href="/event/<?php echo $h(soEventSlug($next)); ?>"><?php echo $h($next['text']['name'] ?? ''); ?></a> on <?php echo $h(date('F j, Y', strtotime((string) ($next['date']['date'] ?? 'now')))); ?><?php } ?>. Compare seats and prices for each date before you buy. <?php echo $h(soPageFactsSentence($events, 'at ' . $name)); ?></p>
                     <?php } ?>
+                    <?php echo $total > 0 ? soUrgencyStripHtml($events) : ''; ?>
                     <div class="mb-3 mb-md-4 mb-lg-4" id="eventsHead">
                         <div class="d-flex justify-content-between align-items-center results-header">
                             <div class="results-title">
@@ -317,12 +318,12 @@ function soRenderEntityListing(array $c): void {
                             'events'  => $events, 'total' => $total, 'cities' => $kind === 'county',
                         ]);
                     }
-                    soMiniFaq('FAQs about ' . ($kind === 'venue' ? $name : $label) . ' Tickets', array_values(array_filter([
+                    soMiniFaq('FAQs about ' . ($kind === 'venue' ? $name : $label) . ' Tickets', soPageFaqMerge(array_values(array_filter([
                         $soWhere,
                         [ ($kind === 'venue' ? "How do I buy tickets for events at $name?" : "How do I buy event tickets in $name?"), 'Pick a date above, choose how many tickets you need, compare sections and prices on the seat map and check out securely. Tickets ship in time for at least one delivery attempt before the event.' ],
                         ($kind === 'venue' ? [ "Where can I see the $name seating chart?", "Open any upcoming event at $name above. Its seat map shows every section with the tickets listed for sale and their prices, so you can compare views before you buy." ] : null),
                         [ 'What happens if an event is canceled?', 'You get a full refund (delivery fees excluded). If the event is rescheduled, your tickets stay valid for the new date. Every order is covered by our 100% guarantee.' ],
-                    ])));
+                    ])), $total > 0 ? soPageFaqs(['name' => ($kind === 'venue' ? $name : $label), 'events' => $events, 'kind' => $kind === 'venue' ? 'venue' : 'city', 'noun' => 'events']) : [], 10));
                     ?>
                     <?php echo soSpecPromoHtml(($kind === 'venue' ? 'Promo codes for ' . $name . ' tickets' : 'Latest promo codes for ' . $label . ' event tickets'), ($kind === 'venue' ? $name : $label . ' event'), $kind === 'venue' ? 'venue' : 'category'); ?>
                     <?php if ($kind === 'city') {
