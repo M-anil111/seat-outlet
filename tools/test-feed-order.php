@@ -38,7 +38,7 @@ $declared = preg_match('/\bconst SO_HOME_FEED_WIDE\b/', $feed, $dm, PREG_OFFSET_
 $firstUse = strpos($feed, 'SO_HOME_FEED_WIDE');
 foCheck('the constant is declared, and its declaration is the first place the name appears (so it exists before any use)', $declared > 0 && $firstUse !== false && $firstUse === $declared);
 foCheck('the best-sellers request is one wide page', preg_match("/\\\$wide\) \{ \\\$params\['perPage'\] = SO_HOME_FEED_WIDE; \\\$params\['page'\] = 1;/", $feed) === 1);
-foCheck('the far-location fallback uses the same date-ordered set', preg_match("/buildParams\(false, true\)\);\s*\\\$nwAll = soHomeFeedByDate/", $feed) === 1);
+foCheck('the far-location fallback uses the same date-ordered set (the artists view keeps the API ranking instead)', preg_match("/buildParams\(false, true\)\);\s*\\\$nwRaw = soHomeFeedFormat\([^;]*\);\s*\\\$nwAll = \\\$artistsView \? \\\$nwRaw : soHomeFeedByDate\(\\\$nwRaw\);/", $feed) === 1);
 foCheck('hasMore comes from the set when the answer is one', strpos($feed, 'count($wideAll)') !== false);
 foCheck('the page honours the server flag for the Popular badge', strpos($js, 'e.top === true') !== false);
 foCheck('the sort chip shows and highlights Best sellers with no location', preg_match("/key === 'sort' && cur === 'distance' && state\.nw\) cur = 'popular'/", $js) === 1);
