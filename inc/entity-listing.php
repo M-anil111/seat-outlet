@@ -338,6 +338,7 @@ function soRenderEntityListing(array $c): void {
                 </div>
                 <div id="secondary" class="sidebar col-sm-12 col-md-4">
                     <div class="sticky-top sidebar-inner">
+                        <?php echo $isZero ? '' : soSidePanel(['events' => $events, 'basePath' => (string) $c['path'], 'when' => (string) ($c['when'] ?? ''), 'sort' => (string) ($c['sort'] ?? $c['defaultSort']), 'defaultSort' => (string) $c['defaultSort'], 'filters' => true]); ?>
                         <div class="guarantee-card d-flex align-items-center justify-content-between" data-bs-toggle="modal" data-bs-target="#staticBackdrop" role="button" tabindex="0">
                             <div class="guarantee"><strong>Shop Tickets Worry Free</strong><br><span>With Our 100% Guarantee</span></div>
                             <div class="guarantee-icon"><i class="bi bi-shield-check" aria-hidden="true"></i></div>

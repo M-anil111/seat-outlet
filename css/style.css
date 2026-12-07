@@ -8123,6 +8123,31 @@ main p a:not([class]), main .small a:not([class]), main li a:not([class]) { text
 .so-date__go { position: absolute; right: 4px; bottom: 4px; border: 0; background: #6d28d9; color: #fff; font-size: 11px; font-weight: 700; border-radius: 6px; padding: 2px 8px; cursor: pointer; }
 .so-date--more .so-date__num { font-size: 22px; color: #5b21b6; }
 .performer-event-item.so-day--off { display: none !important; }   /* the row's own .d-flex is !important too, so [hidden] alone would not hide it */
+.event-row-all .performer-event-item.so-find-hide, .performer-event-item.so-find-hide { display: none !important; }   /* quick find: same reason as above */
+
+/* Right column tools (inc/side-panel.php): next up, quick filters, quick find. */
+.so-next, .so-qf, .so-find { margin-bottom: 16px; }
+.so-next__kicker { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 12px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: #4b5563; }
+.so-next__dot { width: 8px; height: 8px; border-radius: 50%; background: #9ca3af; flex: none; }
+.so-next--week .so-next__kicker { color: #b45309; }
+.so-next--week .so-next__dot { background: #f59e0b; }
+.so-next--now { border-color: #fca5a5; background: #fff7f7; }
+.so-next--now .so-next__kicker { color: #b91c1c; }
+.so-next--now .so-next__dot { background: #dc2626; }
+.so-next__name { font-size: 18px; line-height: 1.25; margin-bottom: 4px; }
+.so-next__meta { margin: 0 0 6px; font-size: 14px; line-height: 1.4; color: #4b5563; }
+.so-next__price { margin: 0 0 12px; font-size: 15px; font-weight: 700; color: #111827; }
+.so-next__cta { display: flex; align-items: center; justify-content: center; min-height: 46px; width: 100%; border-radius: 12px; font-weight: 700; }
+.so-qf__label { margin: 12px 0 6px; font-size: 12px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: #6b7280; }
+.so-qf__label:first-of-type { margin-top: 0; }
+.so-qf__row { display: flex; flex-wrap: wrap; gap: 8px; }
+.so-qf__chip { display: inline-flex; align-items: center; min-height: 36px; padding: 0 14px; border: 1px solid #d5dae3; border-radius: 980px; background: #fff; color: #111827; font-size: 14px; font-weight: 600; text-decoration: none; }
+.so-qf__chip:hover { border-color: #1d5bf0; color: #0b46d8; }
+.so-qf__chip.is-on { background: #1d5bf0; border-color: #1d5bf0; color: #fff; }
+.so-qf__clear { display: inline-block; margin-top: 12px; min-height: 36px; line-height: 36px; font-size: 14px; font-weight: 600; }
+.so-find__input { display: block; width: 100%; height: 46px; padding: 0 14px; border: 1px solid #d5dae3; border-radius: 12px; background: #f5f6f8; font-size: 16px; color: #111827; }
+.so-find__input:focus { outline: 2px solid #1d5bf0; outline-offset: 1px; background: #fff; }
+.so-find__hint { min-height: 20px; margin: 8px 0 0; font-size: 13px; line-height: 20px; color: #4b5563; }
 @media (min-width: 768px) {
   .so-date { flex-basis: calc(100% / 10); }
 }
