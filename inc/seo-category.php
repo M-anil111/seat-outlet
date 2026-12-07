@@ -69,8 +69,9 @@ function soCategoryData($id) {
         $out['cities']  = array_slice(array_values($cities), 0, 10);
 
         // The two summary lookups below only make sense when the category has events and the API answered: with the API down, or nothing on sale,
-        // they would be two more calls (each waiting on the budget or a timeout) for facts that cannot exist.
-        if ($out['total'] <= 0) return $out;
+        // they would be two more calls (each waiting on the budget or a timeout) for facts that cannot exist. A stale cached listing keeps the count
+        // positive during an outage, so an open circuit (a recent live failure) skips them too; then no live call is made for them either way.
+        if ($out['total'] <= 0 || tnBreakerOpen()) return $out;
 
         // The cheapest listed price across the whole category (the 100-event sample above is only the popular ones).
         [$cheapEndpoint, $cheapParams, $cheapTtl] = soCategoryCheapestSpec($id);
