@@ -786,7 +786,14 @@ document.addEventListener('click', function (e) {
   if (!track) return;
   track.classList.add('so-dates--js');
   function track_(name, data) { if (window.soTrack) window.soTrack(name, data); }
-  function reveal(el) { if (el && el.scrollIntoView) { try { el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' }); } catch (e) { /* older browsers */ } } }
+  // Brings a pill into view by moving the strip sideways only. It used scrollIntoView({ block: 'nearest' }), which also scrolled the whole
+  // page down to the strip whenever the strip sat below the first screen (an artist page jumped about 250 px on load, with no input).
+  function reveal(el) {
+    if (!el) return;
+    var t = track.getBoundingClientRect(), r = el.getBoundingClientRect();
+    if (r.left < t.left) track.scrollLeft -= (t.left - r.left) + 8;
+    else if (r.right > t.right) track.scrollLeft += (r.right - t.right) + 8;
+  }
 
   if (wrap.getAttribute('data-so-dates') === 'calendar') {
     var pick = wrap.querySelector('[data-so-dates-pick]');
@@ -835,8 +842,12 @@ document.addEventListener('click', function (e) {
     var now = new Date(); now.setHours(0, 0, 0, 0);
     var today = dt.getTime() === now.getTime();
     if (today) b.classList.add('so-date--today');
-    b.setAttribute('aria-label', DAYS[dt.getDay()] + ', ' + MON[dt.getMonth()] + ' ' + dt.getDate() + (dt.getFullYear() !== now.getFullYear() ? ' ' + dt.getFullYear() : '') + ', ' + count + (count === 1 ? ' event' : ' events'));
-    b.innerHTML = '<span class="so-date__top">' + (today ? 'Today' : DAYS[dt.getDay()]) + '</span><span class="so-date__num">' + ('0' + dt.getDate()).slice(-2) + '</span><span class="so-date__sub">' + MON[dt.getMonth()] + (dt.getFullYear() !== now.getFullYear() ? ' ' + String(dt.getFullYear()).slice(-2) : '') + '</span>';
+    // The accessible name starts with the words shown on the pill (weekday, day, month), so a voice-control user can say what they see.
+    var topText = today ? 'Today' : DAYS[dt.getDay()];
+    var dd = ('0' + dt.getDate()).slice(-2);
+    var subText = MON[dt.getMonth()] + (dt.getFullYear() !== now.getFullYear() ? ' ' + String(dt.getFullYear()).slice(-2) : '');
+    b.setAttribute('aria-label', topText + ' ' + dd + ' ' + subText + ', ' + count + (count === 1 ? ' event' : ' events'));
+    b.innerHTML = '<span class="so-date__top">' + topText + '</span> <span class="so-date__num">' + dd + '</span> <span class="so-date__sub">' + subText + '</span>';
     return b;
   }
 
@@ -862,7 +873,7 @@ document.addEventListener('click', function (e) {
     all.type = 'button'; all.className = 'so-date so-date--all' + (allOn ? ' so-date--on' : ''); all.setAttribute('data-day', ''); all.setAttribute('aria-pressed', allOn ? 'true' : 'false');
     var total = rows().length;
     all.setAttribute('aria-label', 'All dates, ' + total + ' events');
-    all.innerHTML = '<span class="so-date__top">All</span><span class="so-date__num"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg></span><span class="so-date__sub">Dates</span>';
+    all.innerHTML = '<span class="so-date__top">All</span> <span class="so-date__num"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg></span> <span class="so-date__sub">Dates</span>';
     track.appendChild(all);
     order.forEach(function (d) { track.appendChild(pill(d, counts[d], d === selected)); });
     // More rows on the server: a last pill loads them (it presses the page's own "More events" button).
