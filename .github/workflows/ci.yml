@@ -441,6 +441,9 @@ jobs:
       - name: The home event slider starts Slick once, on the real cards, and one list is fetched once
         run: node tools/test-home-slider.mjs http://127.0.0.1:8161
 
+      - name: The home venues block loads when it is near the screen, once (not at page load)
+        run: node tools/test-home-venues.mjs http://127.0.0.1:8161
+
       - name: Stylesheet parts apply together (no partial states while they arrive)
         run: node tools/test-css-atomic.mjs http://127.0.0.1:8161
 

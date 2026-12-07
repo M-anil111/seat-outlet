@@ -300,7 +300,38 @@ function soEsc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, functi
     await window.soBatchLoadImages(container, '.venue-dynamic-image', () => loadToken === venueLoadToken);
   }
   
-  window.loadNearbyVenues = function() { 
+  // Every caller (main.js asks at start, again when the place changes; this file asks when the block scrolls near) goes through this wrapper.
+  // main.js used to reach the loader directly, so the venues were fetched and a Slick slider started at page load although the block sits
+  // thousands of pixels down. Now the first call only arms an observer; the load happens when the block is within 600 px of the screen, and from
+  // then on every call (a new place, a retry) loads at once, reading the place from the cookies at that moment.
+  let venuesStarted = false;
+  let venueWatcher = null;
+  // Both main.js and this file ask at start, and main.js asks again when the place is found: an identical start (same place) within 1.5 seconds
+  // of the last one is skipped. A failure clears it, so Try Again always goes through, and a different place always loads.
+  let venueLast = { key: '', at: 0 };
+  function startVenues() {
+    const key = (getCookie('so_lat') || '') + '|' + (getCookie('so_lng') || '');
+    if (venueLast.key === key && Date.now() - venueLast.at < 1500) return;
+    venueLast = { key: key, at: Date.now() };
+    venuesStarted = true;
+    loadVenuesNow();
+  }
+  window.loadNearbyVenues = function () {
+    const section = document.querySelector('.venue-section');
+    if (!section || !('IntersectionObserver' in window) || venuesStarted || section.getBoundingClientRect().top < window.innerHeight + 600) {
+      if (venueWatcher) { venueWatcher.disconnect(); venueWatcher = null; }
+      return startVenues();
+    }
+    if (venueWatcher) return;
+    venueWatcher = new IntersectionObserver(function (entries) {
+      if (!entries.some(function (e) { return e.isIntersecting; })) return;
+      venueWatcher.disconnect(); venueWatcher = null;
+      startVenues();
+    }, { rootMargin: '600px' });
+    venueWatcher.observe(section);
+  };
+
+  function loadVenuesNow() { 
       
       const container = document.querySelector('.venue-slider');
       if (!container) return;
@@ -370,6 +401,7 @@ function soEsc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, functi
         })
         .catch(err => {
           console.error('VENUE ERROR:', err);
+          venueLast = { key: '', at: 0 };   // a failed block is never skipped as a repeat (Try Again)
           const $vslider = $('.venue-slider');
           if ($vslider.hasClass('slick-initialized')) {
             $vslider.slick('unslick');
@@ -413,30 +445,8 @@ function soEsc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, functi
   }
  
   document.addEventListener('DOMContentLoaded', function () {
-
-    const venueSection = document.querySelector('.venue-section');
-    
-    // 🔥 VENUES
-    if (typeof loadNearbyVenues === 'function') {
-  
-      if (!venueSection) {
-        loadNearbyVenues(); // fallback
-      } else if (venueSection.getBoundingClientRect().top < window.innerHeight) {
-        loadNearbyVenues(); // already visible
-      } else {
-        const venueObserver = new IntersectionObserver((entries, observer) => {
-          entries.forEach(entry => {
-            if (entry.isIntersecting) {
-              loadNearbyVenues();
-              observer.disconnect();
-            }
-          });
-        }, { rootMargin: '600px' });
-  
-        venueObserver.observe(venueSection);
-      }
-    }
-  
+    // The wrapper above loads the block when it is near the screen (at once if it already is), so this only has to ask.
+    if (typeof loadNearbyVenues === 'function') { loadNearbyVenues(); }
   });
  
 /* =====================================================
