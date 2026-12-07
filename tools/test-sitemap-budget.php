@@ -34,8 +34,11 @@ $took = microtime(true) - $t0;
 sbCheck('a longer wait gets the token once the bucket refills (about 1.1 s)', $got === true && $took >= 0.9 && $took < 3.5);
 sbCheck('the token is marked as already paid for the next call', !empty($GLOBALS['tn_budget_prepaid']));
 $state = json_decode((string) file_get_contents($bucket), true);
-// Taken as soon as the bucket reached the 11 a background caller needs (polled every 0.25 s at 10 a second): one token, so 10 to 12.5 remain.
-sbCheck('exactly one token was taken when the threshold was reached', is_array($state) && (float) $state['tokens'] >= 9.9 && (float) $state['tokens'] <= 12.6);
+// One token was taken when the bucket had reached the 11 a background caller needs, so at least 10 remain. The most it can hold is what the refill
+// produced by the time of the take (10 a second from empty, at most the elapsed time, burst 20) minus the token taken: a bound that holds however
+// late a slow runner's poll lands (a fixed 12.6 failed on CI when the sleep overshot). A call that took nothing would leave 10 * elapsed, over the bound.
+$tokensLeft = is_array($state) ? (float) $state['tokens'] : -1.0;
+sbCheck('exactly one token was taken when the threshold was reached', $tokensLeft >= 9.9 && $tokensLeft <= min(20.0, 10.0 * $took) - 1.0 + 0.5);
 
 putenv('TN_CALLS_PER_SECOND=0');
 $GLOBALS['tn_budget_prepaid'] = false;

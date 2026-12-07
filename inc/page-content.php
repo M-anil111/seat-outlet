@@ -13,6 +13,21 @@ if (PHP_SAPI !== 'cli' && isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVE
  * (and hides the strip when that date has passed). Without scripting the absolute date is shown, which is never wrong.
  */
 
+/**
+ * An event's date as the cards show it, read without assuming the fields exist: events from the local copy of the catalog carry a date but not always its
+ * text parts (production, 28 Nov to 4 Dec 2026: "Trying to access array offset on null" 3,440 times from ajax/get-location-category-events.php, each one
+ * a Sentry event, and cards that read "Sat, 12 Dec 26, " with nothing after the comma). Returns ts (timestamp or false), time (text, '') and text
+ * ("Sat, 12 Dec 26, 8:00 PM", "Sat, 12 Dec 26" when no time is known, '' when no date).
+ */
+function soEventWhen(array $event): array {
+    $raw = $event['date']['date'] ?? '';
+    $raw = is_string($raw) ? trim($raw) : '';
+    $ts = $raw !== '' ? strtotime($raw) : false;
+    $time = $event['date']['text']['time'] ?? '';
+    $time = is_string($time) ? trim($time) : '';
+    return ['ts' => $ts ?: false, 'time' => $time, 'text' => $ts ? date('D, d M y', $ts) . ($time !== '' ? ', ' . $time : '') : ''];
+}
+
 /** Facts of a list of events (the ticket API's records): next, price, venues, cities, span. Past dates are ignored. */
 function soPageFacts(array $events, ?int $now = null): array {
     $now = $now ?? time();

@@ -255,8 +255,8 @@ soPageHero([
 							<?php } ?>
 							<div id="eventsSection" class="section-artist-content event-row-all">
 								<?php foreach ($events as $event) { 
-									$eventDateRaw = $event['date']['date'];
-									$timestamp    = strtotime($eventDateRaw);
+									$eventDateRaw = (string) ($event['date']['date'] ?? '');   // an event without a date renders without one (no warning)
+									$timestamp    = $eventDateRaw !== '' ? strtotime($eventDateRaw) : false;
 									$evtPerformers = $event['performers'] ?? [];
 									$names = array_map(function ($performer) {
 										return $performer['name'] ?? null;

@@ -315,6 +315,8 @@ jobs:
         run: php tools/test-feed-artists.php
       - name: Page content (5 to 10 customized questions, intro sentence, urgency strip) is built from the page's events and holds no time-relative words
         run: php tools/test-page-content.php
+      - name: An event without date text parts renders without a warning (production Sentry SEAT-OUTLET-20)
+        run: php tools/test-event-when.php
       - name: Pages do not scroll themselves on load (the date strip reveals its pill sideways only)
         run: php tools/test-no-autoscroll.php
       - name: Right-column tools (next up, quick filters, quick find) state only facts and are wired into the pages
