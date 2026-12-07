@@ -43,7 +43,7 @@ function soSideNextUpHtml(array $events, ?int $now = null): string {
     $from = function_exists('eventFromPrice') ? (string) eventFromPrice($e) : '';
     // Pages are cached, so the server writes the absolute date; js/events-listing.js says Today, Tomorrow or In N days from data-so-when-date.
     $out = '<div class="so-side-card so-next so-next--later" data-so-next data-so-when-date="' . $h(date('Y-m-d', $n['ts'])) . '">'
-        . '<p class="so-next__kicker"><span class="so-next__dot" aria-hidden="true"></span>Soonest on this page &middot; <span data-so-when>' . $h(date('D, M j', $n['ts'])) . '</span></p>'
+        . '<p class="so-next__kicker"><span class="so-next__dot" aria-hidden="true"></span>Soonest on this page &middot; <span data-so-when-text>' . $h(date('D, M j', $n['ts'])) . '</span></p>'
         . '<h2 class="so-side-card__title so-next__name">' . $h($name) . '</h2>'
         . '<p class="so-next__meta">' . $h(implode(' · ', $meta)) . '</p>'
         . ($from !== '' ? '<p class="so-next__price">Tickets ' . $h(preg_match('/^from\b/i', $from) ? lcfirst($from) : 'from ' . $from) . '</p>' : '')

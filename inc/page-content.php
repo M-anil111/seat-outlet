@@ -118,25 +118,40 @@ function soPageFaqs(array $c, int $max = 10, ?int $now = null): array {
     return array_slice($out, 0, max(0, $max));
 }
 
-/** Questions [[q, a], ...] the page has already, then the fact questions, without repeats (same question ignoring case and punctuation), at most $max. */
-function soPageFaqMerge(array $have, array $extra, int $max = 10): array {
+/**
+ * Questions [[q, a], ...] the page has already, then the fact questions, without repeats (same question ignoring case and punctuation), at most $max.
+ * Up to $reserve places are kept for the fact questions, so a page with many stored questions still gets its own; stored ones that do not fit after
+ * them are added last, and any beyond $max are left out.
+ */
+function soPageFaqMerge(array $have, array $extra, int $max = 10, int $reserve = 4): array {
+    if ($max <= 0) return [];
     $key = fn($q) => trim(preg_replace('/[^a-z0-9]+/', ' ', strtolower((string) $q)));
-    $seen = []; $out = [];
-    foreach (array_merge($have, $extra) as $qa) {
-        $q = (string) ($qa[0] ?? ''); $a = (string) ($qa[1] ?? '');
-        if ($q === '' || $a === '' || isset($seen[$key($q)])) continue;
-        $seen[$key($q)] = true;
-        $out[] = [$q, $a];
-        if (count($out) >= $max) break;
-    }
+    $clean = function (array $list) use ($key) {
+        $seen = []; $out = [];
+        foreach ($list as $qa) {
+            $q = (string) ($qa[0] ?? ''); $a = (string) ($qa[1] ?? '');
+            if ($q === '' || $a === '' || isset($seen[$key($q)])) continue;
+            $seen[$key($q)] = true;
+            $out[] = [$q, $a];
+        }
+        return $out;
+    };
+    $have = $clean($have);
+    $haveKeys = array_flip(array_map(fn($qa) => $key($qa[0]), $have));
+    $extra = array_values(array_filter($clean($extra), fn($qa) => !isset($haveKeys[$key($qa[0])])));
+    $keepHave = max(0, $max - min(count($extra), max(0, $reserve)));
+    $out = array_slice($have, 0, $keepHave);
+    foreach ($extra as $qa) { if (count($out) < $max) $out[] = $qa; }
+    foreach (array_slice($have, $keepHave) as $qa) { if (count($out) < $max) $out[] = $qa; }
     return $out;
 }
 
 /**
  * The urgency strip: the next date, its lowest price and a button to it. data-so-when-date lets the browser say how soon it is (see the file note).
- * '' when no listed date is today or later.
+ * '' when no listed date is today or later. $mobileOnly hides it from tablet width up, for pages whose right column already has the same card
+ * (it sits below the list on a phone, so the strip is the phone's copy).
  */
-function soUrgencyStripHtml(array $events, ?int $now = null): string {
+function soUrgencyStripHtml(array $events, bool $mobileOnly = false, ?int $now = null): string {
     $f = soPageFacts($events, $now);
     if ($f['count'] === 0 || !function_exists('soEventSlug')) return '';
     $e = $f['next'];
@@ -146,9 +161,9 @@ function soUrgencyStripHtml(array $events, ?int $now = null): string {
     $where = soPageWhere($e);
     $price = function_exists('eventFromPrice') ? (string) eventFromPrice($e) : '';
     $what = $h($name) . ($where !== '' ? ' &middot; ' . $h($where) : '') . ($price !== '' ? ' &middot; ' . $h(preg_match('/^from\b/i', $price) ? lcfirst($price) : 'from ' . $price) : '');
-    return '<div class="so-urgent so-urgent--later" data-so-urgent data-so-when-date="' . $h(date('Y-m-d', $f['nextTs'])) . '">'
-        . '<div class="so-urgent__text"><p class="so-urgent__when"><span class="so-urgent__dot" aria-hidden="true"></span>Soonest date listed: <span data-so-when>' . $h(date('D, M j', $f['nextTs'])) . '</span></p>'
+    return '<div class="so-urgent so-urgent--later' . ($mobileOnly ? ' so-urgent--mobile' : '') . '" data-so-urgent data-so-when-date="' . $h(date('Y-m-d', $f['nextTs'])) . '">'
+        . '<div class="so-urgent__text"><p class="so-urgent__when"><span class="so-urgent__dot" aria-hidden="true"></span>Soonest on this page: <span data-so-when-text>' . $h(date('D, M j', $f['nextTs'])) . '</span></p>'
         . '<p class="so-urgent__what">' . $what . '</p></div>'
-        . '<a class="btn btn-primary so-urgent__cta" data-so-cta href="/event/' . $h(soEventSlug($e)) . '" aria-label="Get tickets for ' . $h($name) . ' on ' . $h(date('F j', $f['nextTs'])) . '">Get tickets for ' . $h(date('M j', $f['nextTs'])) . '</a>'
+        . '<a class="btn btn-primary so-urgent__cta" data-so-cta href="/event/' . $h(soEventSlug($e)) . '">Get tickets for ' . $h(date('M j', $f['nextTs'])) . '</a>'
         . '</div>';
 }

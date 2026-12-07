@@ -176,7 +176,7 @@ function soRenderEntityListing(array $c): void {
                     <?php } elseif ($total > 0) { ?>
                         <p class="so-ent-intro">Seat Outlet lists <?php echo $h(soCountWord($total, 'upcoming event')); ?> at <?php echo $h($name); ?><?php if ($next) { ?>. The next is <a href="/event/<?php echo $h(soEventSlug($next)); ?>"><?php echo $h($next['text']['name'] ?? ''); ?></a> on <?php echo $h(date('F j, Y', strtotime((string) ($next['date']['date'] ?? 'now')))); ?><?php } ?>. Compare seats and prices for each date before you buy. <?php echo $h(soPageFactsSentence($events, 'at ' . $name)); ?></p>
                     <?php } ?>
-                    <?php echo $total > 0 ? soUrgencyStripHtml($events) : ''; ?>
+                    <?php echo $total > 0 ? soUrgencyStripHtml($events, true) : ''; ?>
                     <div class="mb-3 mb-md-4 mb-lg-4" id="eventsHead">
                         <div class="d-flex justify-content-between align-items-center results-header">
                             <div class="results-title">

@@ -6152,7 +6152,7 @@ function renderCategoryLocationPage(string $categoryKey, string $categoryLabel, 
                 <div class="row mt-3 gap-5 gap-md-2 gap-lg-4 gap-xl-5 gap-xxl-5">
                     <div class="col-sm-12 col-md-8 left-bar">
                         <div class="list-category-bg py-4">
-                            <?php echo soUrgencyStripHtml($events); ?>
+                            <?php echo soUrgencyStripHtml($events, true); ?>
                             <?php if (!empty($events)) { soRenderDateStrip(['mode' => 'events', 'noun' => $categoryLabel . ' in ' . $locationLabel]); ?>
                                 <div id="eventsSection" class="section-artist-content event-row-all">
                                     <?php foreach ($events as $event) {

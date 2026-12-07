@@ -30,7 +30,7 @@ spCheck('only past events gives null', soSideNextEvent([$ev(9, 'Old', '2026-05-0
 // Pages are cached, so the server writes absolute dates and the browser says how soon (data-so-when-date).
 $html = soSideNextUpHtml($events, $now);
 $todayIso = date('Y-m-d', $now);
-spCheck('next up card carries the date for the browser and the absolute text', strpos($html, 'data-so-when-date="2026-06-10"') !== false && strpos($html, '<span data-so-when>Wed, Jun 10</span>') !== false && strpos($html, 'Tickets from $25') !== false);
+spCheck('next up card carries the date for the browser and the absolute text', strpos($html, 'data-so-when-date="2026-06-10"') !== false && strpos($html, '<span data-so-when-text>Wed, Jun 10</span>') !== false && strpos($html, 'Tickets from $25') !== false);
 spCheck('the server writes no relative words', !preg_match('/Tomorrow|In \d+ days|Today|for today|for tomorrow/', $html) && strpos($html, 'Get tickets for Jun 10') !== false);
 spCheck('next up links to the event', strpos($html, 'href="/event/') !== false);
 spCheck('next up invents no scarcity', !preg_match('/selling fast|only \d+|left|almost gone|hurry/i', $html));

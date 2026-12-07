@@ -25,15 +25,16 @@ $events = [
     $ev(3, 'First Show', '2026-06-12 20:00:00', 'Blue Hall', 'Austin', '$60'),
     $ev(4, 'Middle Show', '2026-07-04 19:30:00', 'Red Arena', 'Dallas', '$35'),
     $ev(5, 'Unpriced Show', '2026-07-05 19:30:00', 'Red Arena', 'Dallas', null),
+    $ev(6, 'Extra Show', '2026-07-06 19:30:00', 'Red Arena', 'Dallas', '$50'),
 ];
 
 // Facts: past dates ignored, soonest first, lowest price over the future dates only.
 $f = soPageFacts($events, $now);
-soPageContentTestCheck('past dates are ignored', $f['count'] === 4);
+soPageContentTestCheck('past dates are ignored', $f['count'] === 5);
 soPageContentTestCheck('next is the soonest future date', (int) $f['next']['id'] === 3);
 soPageContentTestCheck('last is the latest', (int) $f['last']['id'] === 1);
 soPageContentTestCheck('lowest price skips the past event and unpriced ones', $f['lowText'] === '$35' && (int) $f['lowEvent']['id'] === 4);
-soPageContentTestCheck('venues are ordered by dates listed', array_key_first($f['venues']) === 'Blue Hall' || array_key_first($f['venues']) === 'Red Arena');
+soPageContentTestCheck('venues are ordered by dates listed (Red Arena has 3, Blue Hall 2)', array_keys($f['venues']) === ['Red Arena', 'Blue Hall'] && $f['venues']['Red Arena'] === 3);
 soPageContentTestCheck('cities are named with their state', isset($f['cities']['Austin, TX']) && isset($f['cities']['Dallas, TX']));
 soPageContentTestCheck('no events gives zero facts', soPageFacts([], $now)['count'] === 0 && soPageFacts([$events[1]], $now)['count'] === 0);
 
@@ -70,15 +71,24 @@ soPageContentTestCheck('merge honours the limit', count(soPageFaqMerge([['a?', '
 soPageContentTestCheck('merge drops empty answers', count(soPageFaqMerge([['a?', '']], [], 10)) === 0);
 
 // The urgency strip.
-$strip = soUrgencyStripHtml($events, $now);
-soPageContentTestCheck('strip carries the next date for the browser', strpos($strip, 'data-so-when-date="2026-06-12"') !== false && strpos($strip, '<span data-so-when>Fri, Jun 12</span>') !== false);
+$strip = soUrgencyStripHtml($events, false, $now);
+soPageContentTestCheck('strip carries the next date for the browser', strpos($strip, 'data-so-when-date="2026-06-12"') !== false && strpos($strip, '<span data-so-when-text>Fri, Jun 12</span>') !== false);
 soPageContentTestCheck('strip names the event, place and price and links to it', strpos($strip, 'First Show') !== false && strpos($strip, 'Blue Hall in Austin, TX') !== false && strpos($strip, 'from $60') !== false && strpos($strip, 'href="/event/') !== false);
 soPageContentTestCheck('the server writes no relative words in the strip', !preg_match('/Tomorrow|In \d+ days|Today|for today|for tomorrow/', $strip) && strpos($strip, 'Get tickets for Jun 12') !== false);
 soPageContentTestCheck('strip starts neutral; the browser sets the tone', strpos($strip, 'so-urgent--later') !== false);
 soPageContentTestCheck('strip invents no scarcity', !preg_match('/selling fast|only \d+|left|almost gone|hurry|last chance/i', $strip));
-soPageContentTestCheck('no dates, no strip', soUrgencyStripHtml([], $now) === '' && soUrgencyStripHtml([$events[1]], $now) === '');
-soPageContentTestCheck('names are escaped', strpos(soUrgencyStripHtml([$ev(9, '<i>x</i>', '2026-06-12 20:00:00', 'V', 'C', '$9')], $now), '&lt;i&gt;x&lt;/i&gt;') !== false && strpos(soUrgencyStripHtml([$ev(9, '<i>x</i>', '2026-06-12 20:00:00', 'V', 'C', '$9')], $now), '<i>x</i>') === false);
-soPageContentTestCheck('an unpriced next date shows no price', strpos(soUrgencyStripHtml([$ev(9, 'Free', '2026-06-12 20:00:00', 'V', 'C', null)], $now), 'from $') === false);
+soPageContentTestCheck('no dates, no strip', soUrgencyStripHtml([], false, $now) === '' && soUrgencyStripHtml([$events[1]], false, $now) === '');
+soPageContentTestCheck('names are escaped', strpos(soUrgencyStripHtml([$ev(9, '<i>x</i>', '2026-06-12 20:00:00', 'V', 'C', '$9')], false, $now), '&lt;i&gt;x&lt;/i&gt;') !== false && strpos(soUrgencyStripHtml([$ev(9, '<i>x</i>', '2026-06-12 20:00:00', 'V', 'C', '$9')], false, $now), '<i>x</i>') === false);
+soPageContentTestCheck('an unpriced next date shows no price', strpos(soUrgencyStripHtml([$ev(9, 'Free', '2026-06-12 20:00:00', 'V', 'C', null)], false, $now), 'from $') === false);
+
+// The strip's date text must not use the date pills' hook (data-so-when): a click on it would reset the artist page's date filter.
+soPageContentTestCheck('the strip does not use the date pills\' hook', !preg_match('/data-so-when[ >=]/', $strip) && !preg_match('/data-so-when[ >=]/', soSideNextUpHtml($events, $now)));
+soPageContentTestCheck('the strip can be phone-only, with no aria-label that could go stale', strpos(soUrgencyStripHtml($events, true, $now), 'so-urgent--mobile') !== false && strpos($strip, 'so-urgent--mobile') === false && strpos($strip, 'aria-label') === false);
+soPageContentTestCheck('a zero or negative limit returns nothing', soPageFaqMerge([['a?', '1']], [['b?', '2']], 0) === [] && soPageFaqMerge([['a?', '1']], [], -3) === []);
+$stored = []; foreach (range(1, 12) as $i) { $stored[] = ["Stored $i?", "Answer $i."]; }
+$mixed = soPageFaqMerge($stored, [['Own 1?', 'a'], ['Own 2?', 'b'], ['Own 3?', 'c'], ['Own 4?', 'd'], ['Own 5?', 'e']], 10);
+soPageContentTestCheck('many stored questions still leave room for the page\'s own (4 reserved)', count($mixed) === 10 && count(array_filter($mixed, fn($qa) => strpos($qa[0], 'Own') === 0)) === 4 && $mixed[0][0] === 'Stored 1?');
+soPageContentTestCheck('few stored questions: all kept, the rest filled with the page\'s own', count(soPageFaqMerge([['S1?', 'a']], [['O1?', 'b'], ['O2?', 'c']], 10)) === 3);
 
 // Wiring.
 $src = fn(string $f) => (string) file_get_contents($root . '/' . $f);
@@ -87,7 +97,7 @@ foreach (['inc/entity-listing.php', 'performer.php'] as $f) {
     soPageContentTestCheck("$f uses the questions, the sentence and the strip", strpos($src($f), 'soPageFaqs(') !== false && strpos($src($f), 'soPageFactsSentence(') !== false && strpos($src($f), 'soUrgencyStripHtml(') !== false);
 }
 soPageContentTestCheck('both location pages use the questions and the strip', substr_count($src('functions.php'), 'soPageFaqs(') === 2 && substr_count($src('functions.php'), 'soUrgencyStripHtml(') === 2);
-soPageContentTestCheck('the script hydrates the strip and hides a passed date', strpos($src('js/events-listing.js'), "[data-so-when-date]") !== false && strpos($src('js/events-listing.min.js'), 'data-so-when-date') !== false);
+soPageContentTestCheck('the script and its built bundle both read data-so-when-date and use the strip\'s own text hook', strpos($src('js/events-listing.js'), "[data-so-when-date]") !== false && strpos($src('js/events-listing.min.js'), 'data-so-when-date') !== false && strpos($src('js/events-listing.min.js'), 'data-so-when-text') !== false && strpos($src('js/events-listing.js'), "querySelector('[data-so-when]')") === false);
 soPageContentTestCheck('the stylesheet has the strip', strpos($src('css/style.css'), '.so-urgent__cta') !== false);
 
 if ($fail) { echo "$fail check(s) failed\n"; exit(1); }

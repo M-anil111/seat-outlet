@@ -948,9 +948,12 @@ document.addEventListener('click', function (e) {
     if (days < 0) { el.style.display = 'none'; return; }
     var tone = days <= 1 ? 'now' : (days <= 7 ? 'week' : 'later');
     el.className = el.className.replace(/\bso-(next|urgent)--(now|week|later)\b/g, 'so-$1--' + tone);
-    var when = el.querySelector('[data-so-when]');
+    var when = el.querySelector('[data-so-when-text]');
     if (when && days <= 30) when.textContent = days === 0 ? 'Today' : (days === 1 ? 'Tomorrow' : 'In ' + days + ' days');
     var cta = el.querySelector('[data-so-cta]');
-    if (cta && days <= 1) cta.textContent = days === 0 ? 'Get tickets for today' : 'Get tickets for tomorrow';
+    if (cta && days <= 1) {
+      cta.textContent = days === 0 ? 'Get tickets for today' : 'Get tickets for tomorrow';
+      if (cta.hasAttribute('aria-label')) cta.setAttribute('aria-label', cta.textContent);   // the accessible name follows what is shown
+    }
   });
 })();

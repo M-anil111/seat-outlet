@@ -239,7 +239,7 @@ soPageHero([
 						</div>
 						<?php if (!empty($events)) { ?>
 							<p class="so-ent-intro">Seat Outlet lists <?php echo htmlspecialchars(soCountWord((int) $total_count, 'upcoming ' . rtrim($soNoun[0], 's')), ENT_QUOTES, 'UTF-8'); ?> for <?php echo htmlspecialchars($artistName, ENT_QUOTES, 'UTF-8'); ?>. Compare seats and prices for each date before you buy. <?php echo htmlspecialchars(soPageFactsSentence($events, 'for ' . $artistName), ENT_QUOTES, 'UTF-8'); ?></p>
-							<?php echo soUrgencyStripHtml($events); ?>
+							<?php echo soUrgencyStripHtml($events, true); ?>
 							<?php if (!$weekendGroups) { soRenderDateStrip(['mode' => 'events', 'noun' => $performer['text']['name'] ?? 'this artist']); } ?>
 							<?php if ($weekendGroups) { ?>
 								<div class="so-weekends" data-so-weekends role="group" aria-label="Choose a weekend">
