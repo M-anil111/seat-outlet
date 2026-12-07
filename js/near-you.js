@@ -8,6 +8,9 @@
 
   var cat = root.getAttribute('data-cat') || 'all';
   var noun = root.getAttribute('data-noun') || 'events';
+  // Category and hub pages list the artists (teams, shows, festivals) performing near the visitor; without data-view the block lists events.
+  var artists = root.getAttribute('data-view') === 'artists';
+  var subject = artists ? (root.getAttribute('data-artist-label') || 'artists') : noun;
   var catId = root.getAttribute('data-catid') || '0';
   var $ = function (sel) { return root.querySelector(sel); };
   var locBtn = $('[data-so-loc]'), locLabel = $('[data-so-loc-label]'), locPop = $('[data-so-loc-pop]');
@@ -62,8 +65,28 @@
     '</div>';
   }
 
+  // One artist: picture, next show, where and how far, the lowest price. The whole card links to the artist's page.
+  function artistCard(a, i) {
+    var day = String(a.next || '').split(', ').slice(0, 2).join(', ');
+    var away = a.dist != null ? (a.dist < 3 ? 'nearby' : a.dist + ' mi') : '';
+    var place = [a.loc, away].filter(Boolean).join(' · ');
+    var price = a.from ? 'From ' + a.from : '';
+    if (a.shows > 1) price += (price ? ' · ' : '') + a.shows + ' shows';
+    return '<a class="so-feed-card so-art" href="' + esc(a.url) + '">' +
+      '<div class="so-feed-card__img"><img src="' + esc(a.img) + '" alt="' + esc(a.name) + ' tickets" width="250" height="250" decoding="async"' + (i < 4 ? '' : ' loading="lazy"') + '>' +
+      (day ? '<span class="so-feed-card__badge">' + esc(day) + '</span>' : '') + '</div>' +
+      '<h3 class="so-feed-card__name">' + esc(a.name) + '</h3>' +
+      (a.venue ? '<p class="so-feed-card__meta">' + esc(a.venue) + '</p>' : '') +
+      (place ? '<p class="so-feed-card__meta">' + esc(place) + '</p>' : '') +
+      (price ? '<p class="so-feed-card__price">' + esc(price) + '</p>' : '') + '</a>';
+  }
+
   function skeleton(n) {
     var h = '';
+    if (artists) {
+      for (var k = 0; k < n; k++) h += '<div class="so-feed-card so-feed-card--skeleton so-art" aria-hidden="true"><div class="so-feed-card__img"></div><div class="so-feed-card__line"></div><div class="so-feed-card__line so-feed-card__line--short"></div><div class="so-feed-card__line so-feed-card__line--short"></div></div>';
+      return h;
+    }
     for (var i = 0; i < n; i++) h += '<div class="so-row-skel" aria-hidden="true"><span class="so-evc__sk so-row-skel__date"></span><span class="so-row-skel__txt"><span class="so-evc__sk so-evc__sk--title"></span><span class="so-evc__sk so-evc__sk--line"></span></span></div>';
     return h;
   }
@@ -81,30 +104,30 @@
   function setTitle(data) {
     var place = state.label || 'you';
     var when = state.when && WHEN_TEXT[state.when] ? ' ' + WHEN_TEXT[state.when] : '';
-    var cap = noun.charAt(0).toUpperCase() + noun.slice(1);
+    var cap = subject.charAt(0).toUpperCase() + subject.slice(1);
     var scope = data && data.scope;
     var far = scope === 'nearest';
     ensureNotice();
     if (scope === 'nationwide') {
       // The nearest event is more than 250 miles away: say what this is instead of calling it "near you".
-      title.textContent = 'Popular ' + noun + ' nationwide' + when;
+      title.textContent = 'Popular ' + subject + ' nationwide' + when;
       notice.hidden = false;
-      if (!state.lat) { notice.textContent = 'Choose a location to see ' + noun + ' near you. These are the most popular across the country' + (state.when ? ' for those dates' : '') + '.'; return; }
-      notice.textContent = 'No ' + noun + ' within 250 miles of ' + place + (state.when ? ' for those dates' : '') + '. These are the most popular across the country' + (data.closest ? ' (the nearest is about ' + data.closest + ' miles away).' : '.');
+      if (!state.lat) { notice.textContent = 'Choose a location to see ' + subject + ' near you. These are the most popular across the country' + (state.when ? ' for those dates' : '') + '.'; return; }
+      notice.textContent = 'No ' + subject + ' within 250 miles of ' + place + (state.when ? ' for those dates' : '') + '. These are the most popular across the country' + (data.closest ? ' (the nearest is about ' + data.closest + ' miles away).' : '.');
       return;
     }
-    title.textContent = far ? (state.sort === 'distance' ? 'Closest ' + noun + ' to ' + place : cap + ' beyond 50 miles of ' + place) + when : 'Explore ' + noun + ' near ' + place + when;
+    title.textContent = far ? (state.sort === 'distance' ? 'Closest ' + subject + ' to ' + place : cap + ' beyond 50 miles of ' + place) + when : 'Explore ' + subject + ' near ' + place + when;
     // Honest about distance: say so when nothing is close, instead of quietly showing events from another region.
     notice.hidden = !far;
-    notice.textContent = far ? 'No ' + noun + ' within ' + (data.radius || 50) + ' miles of ' + place + '. ' + (state.sort === 'distance' ? 'These are the closest, nearest first' : 'These are farther away') + (data.closest ? ' (the nearest is about ' + data.closest + ' miles away).' : '.') : '';
+    notice.textContent = far ? 'No ' + subject + ' within ' + (data.radius || 50) + ' miles of ' + place + '. ' + (state.sort === 'distance' ? 'These are the closest, nearest first' : 'These are farther away') + (data.closest ? ' (the nearest is about ' + data.closest + ' miles away).' : '.') : '';
   }
 
   // A distance limit with nothing inside it: say so and offer the nearest events anywhere.
   function showEmpty(data) {
     near.hidden = false; more.hidden = true;
-    title.textContent = 'Explore ' + noun + ' near ' + (state.label || 'you');
+    title.textContent = 'Explore ' + subject + ' near ' + (state.label || 'you');
     if (notice) notice.hidden = true;
-    grid.innerHTML = '<div class="so-near__empty"><p>No ' + esc(noun) + ' within ' + esc(data.limited) + ' miles of ' + esc(state.label || 'you') + (state.when ? ' for those dates' : '') + (state.max !== '0' ? ' under $' + esc(state.max) : '') + '.</p>' +
+    grid.innerHTML = '<div class="so-near__empty"><p>No ' + esc(subject) + ' within ' + esc(data.limited) + ' miles of ' + esc(state.label || 'you') + (state.when ? ' for those dates' : '') + (state.max !== '0' ? ' under $' + esc(state.max) : '') + '.</p>' +
       '<button type="button" class="so-near__any" data-so-any>Show the nearest anywhere</button></div>';
   }
 
@@ -119,14 +142,14 @@
     if ((!state.lat || !state.lng) && !state.anywhere) { near.hidden = true; return; }
     var my = ++state.token;
     state.page = page;
-    if (page === 1) { if (!grid.querySelector('.so-row-skel')) grid.innerHTML = skeleton(8); near.hidden = false; more.hidden = true; state.nw = false; grid.classList.remove('is-expanded'); }
+    if (page === 1) { if (!grid.querySelector('.so-row-skel, .so-feed-card--skeleton')) grid.innerHTML = skeleton(8); near.hidden = false; more.hidden = true; state.nw = false; grid.classList.remove('is-expanded'); }
     more.disabled = true;
     if (page > 1) { more.textContent = 'Loading...'; more.setAttribute('aria-busy', 'true'); }
-    var qs = 'kind=near&cat=' + encodeURIComponent(cat) + (catId !== '0' ? '&catid=' + encodeURIComponent(catId) : '') + '&when=' + encodeURIComponent(state.when) + '&sort=' + encodeURIComponent(state.sort) + '&radius=' + encodeURIComponent(state.radius) + '&max=' + encodeURIComponent(state.max) + (state.nw ? '&nw=1' : '') + '&page=' + page +
+    var qs = 'kind=near&cat=' + encodeURIComponent(cat) + (catId !== '0' ? '&catid=' + encodeURIComponent(catId) : '') + '&when=' + encodeURIComponent(state.when) + '&sort=' + encodeURIComponent(state.sort) + '&radius=' + encodeURIComponent(state.radius) + '&max=' + encodeURIComponent(state.max) + (state.nw ? '&nw=1' : '') + (artists ? '&view=artists' : '') + '&page=' + page +
       '&lat=' + encodeURIComponent(state.lat) + '&lng=' + encodeURIComponent(state.lng);
     fetch('/ajax/get-home-feed.php?' + qs).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function (data) {
       if (my !== state.token) return;
-      var events = (data && data.events) || [];
+      var events = (data && (artists ? data.artists : data.events)) || [];
       if (page === 1) {
         if (!events.length) {
           if (data && data.scope === 'empty') { showEmpty(data); return; }
@@ -137,6 +160,21 @@
         syncUi();
         setTitle(data);
         grid.innerHTML = '';
+      }
+      if (artists) {
+        // Artist cards: the whole page of artists is printed from the answer; the picture, next show and price come with each one.
+        var firstNew = grid.querySelectorAll('.so-art:not(.so-feed-card--skeleton)').length;
+        var cards = events.map(function (a, i) { return artistCard(a, firstNew + i); }).join('');
+        if (page === 1) grid.innerHTML = cards; else grid.insertAdjacentHTML('beforeend', cards);
+        more.hidden = !(data && data.hasMore);
+        more.disabled = false;
+        more.textContent = 'See more';
+        more.removeAttribute('aria-busy');
+        if (page > 1) {
+          var freshCard = grid.querySelectorAll('.so-art')[firstNew];
+          if (freshCard && freshCard.scrollIntoView) { freshCard.scrollIntoView({ behavior: window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'nearest', inline: 'nearest' }); }
+        }
+        return;
       }
       events.forEach(function (e, i) { var lead = e.top === true || (e.top === undefined && i < 3); e.top = (page === 1 && lead) && ((state.sort === 'popular' && state.scope === 'near') || state.scope === 'nationwide'); });
       var start = grid.querySelectorAll('.performer-event-item').length;

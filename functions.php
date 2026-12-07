@@ -2302,8 +2302,10 @@ function renderExploreBar($basePath, array $opts = []) {
     $radiusIn = (int) ($_GET['radius'] ?? 0);
     $radius = in_array($radiusIn, [25, 50, 100, 250], true) ? $radiusIn : 0;
     $max = (int) ($opts['max'] ?? soListingMaxPrice());
+    // The near-you block lists the artists (teams, shows, festivals) performing near the visitor: its wording for this page.
+    $artistLabel = soFeedArtistLabel($noun, (string) ($opts['family'] ?? $basePath));
     ?>
-    <div class="so-explore" data-so-explore data-hero="<?php echo htmlspecialchars($heroImg, ENT_QUOTES, 'UTF-8'); ?>" data-when="<?php echo htmlspecialchars($when, ENT_QUOTES, 'UTF-8'); ?>" data-sort="<?php echo htmlspecialchars($sort, ENT_QUOTES, 'UTF-8'); ?>" data-radius="<?php echo (int) $radius; ?>" data-max="<?php echo (int) $max; ?>" data-catid="<?php echo (int) $catId; ?>" data-cat="<?php echo htmlspecialchars($cat, ENT_QUOTES, 'UTF-8'); ?>" data-noun="<?php echo htmlspecialchars($noun, ENT_QUOTES, 'UTF-8'); ?>">
+    <div class="so-explore" data-so-explore data-view="artists" data-artist-label="<?php echo htmlspecialchars($artistLabel, ENT_QUOTES, 'UTF-8'); ?>" data-hero="<?php echo htmlspecialchars($heroImg, ENT_QUOTES, 'UTF-8'); ?>" data-when="<?php echo htmlspecialchars($when, ENT_QUOTES, 'UTF-8'); ?>" data-sort="<?php echo htmlspecialchars($sort, ENT_QUOTES, 'UTF-8'); ?>" data-radius="<?php echo (int) $radius; ?>" data-max="<?php echo (int) $max; ?>" data-catid="<?php echo (int) $catId; ?>" data-cat="<?php echo htmlspecialchars($cat, ENT_QUOTES, 'UTF-8'); ?>" data-noun="<?php echo htmlspecialchars($noun, ENT_QUOTES, 'UTF-8'); ?>">
         <?php
         // Sub-categories come from the API's category tree (inc/category-tree.php); the hubs without one (all events, festivals) have none.
         // The hub this page belongs to: itself, or the family a single genre / league page sits in (concerts, sports, theater).
@@ -2375,8 +2377,8 @@ function renderExploreBar($basePath, array $opts = []) {
         <?php /* Printed open with eight placeholder rows (not hidden): near-you.js fills it for every visitor (their area, else the nationwide list), and a section that
                   appeared later pushed the ad slot and the list below it down the screen (layout shift 0.12 on category pages, 5 Dec 2026). Without scripting the CSS keeps it hidden. */ ?>
         <section class="so-near so-near--pending" data-so-near aria-live="polite">
-            <h2 class="so-near__title" data-so-near-title>Explore <?php echo htmlspecialchars($noun, ENT_QUOTES, 'UTF-8'); ?> near you</h2>
-            <div class="list-category-bg so-near__card"><div class="section-artist-content event-row-all so-near__list" data-so-near-grid><?php echo soNearSkeletonRows(8); ?></div></div>
+            <h2 class="so-near__title" data-so-near-title>Explore <?php echo htmlspecialchars($artistLabel, ENT_QUOTES, 'UTF-8'); ?> near you</h2>
+            <div class="so-near__grid so-near__artists" data-so-near-grid><?php echo soFeedArtistSkeletonCards(8); ?></div>
             <button type="button" class="so-near__more" data-so-near-more hidden>See more</button>
         </section>
         <?php /* If near-you.js never starts (blocked, failed to load), the placeholder rows would stay: near-you.js sets data-so-live when it starts, and this hides the section after 10 s if the attribute is still missing (the so-near--pending class stays, so the critical CSS keeps the no-scripting rule). */ ?>
@@ -6970,6 +6972,7 @@ require_once __DIR__ . '/inc/entity-facts.php';   // soEntityFacts(): Wikidata, 
 require_once __DIR__ . '/inc/trust-block.php';   // soBuyerGuaranteeSection(): Buyer Guarantee section with the refund terms and live ticket count
 require_once __DIR__ . '/inc/page-hero.php';   // soPageHero(): the one page header card (artist, venue, city, search, category, hubs)
 require_once __DIR__ . '/inc/listing.php';  // listing rows, festival grouping, empty states, price filter
+require_once __DIR__ . '/inc/feed-artists.php';  // the artists performing near you (category and hub pages)
 require_once __DIR__ . '/inc/date-strip.php';  // the row of day pills under the header of every events list
 require_once __DIR__ . '/inc/entity-pages.php';     // strict ids, canonical redirects, zero-event bookkeeping
 require_once __DIR__ . '/inc/css-groups.php';        // soCssBundleFiles(): the stylesheet files for this page type

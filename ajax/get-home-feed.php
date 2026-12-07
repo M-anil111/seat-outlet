@@ -15,6 +15,8 @@ require_once __DIR__ . '/../functions.php';
 
 // How many best sellers are fetched at once, listed by date as one set and paged from (see soHomeFeedByDate()).
 const SO_HOME_FEED_WIDE = 48;
+// Artists on one page of the "near you" block (a row of four on a desktop, two rows of two on a phone).
+const SO_HOME_FEED_ARTISTS_PER_PAGE = 8;
 
 header('Content-Type: application/json; charset=UTF-8');
 
@@ -62,9 +64,11 @@ if ($kind === 'near') {
     $maxIn = soQsInt('max');
     $maxPrice = isset(LISTING_PRICE[$maxIn]) ? $maxIn : 0;                      // "under $X" on the lowest listed price
     $nationwide = !empty($_GET['nw']);   // set by the page once page 1 said the closest event is too far to call "near"
+    // view=artists: the same wide sample of events, grouped by performer (inc/feed-artists.php), SO_HOME_FEED_ARTISTS_PER_PAGE artists a page.
+    $artistsView = soQs('view') === 'artists';
     // No usable location (none given, or outside the area we sell in): the whole country's popular events, labelled as such, never an empty list.
     if (!$hasGeo) { $nationwide = true; }
-    $nearKey = 'near_' . ($catId ?: $cat) . '_' . $when . '_' . $nearSort . '_' . $radius . '_' . $maxPrice . '_' . ($nationwide ? 'nw' : 'geo') . '_' . $page . '_' . $lat . '_' . $lng;
+    $nearKey = ($artistsView ? 'nearartists_' : 'near_') . ($catId ?: $cat) . '_' . $when . '_' . $nearSort . '_' . $radius . '_' . $maxPrice . '_' . ($nationwide ? 'nw' : 'geo') . '_' . $page . '_' . $lat . '_' . $lng;
     $cachedNear = cache_get('home_feed_' . $nearKey, 600);
     if ($cachedNear !== false) {
         header('Cache-Control: public, max-age=300');
@@ -94,12 +98,13 @@ if ($kind === 'near') {
             if ($wide) { $params['perPage'] = SO_HOME_FEED_WIDE; $params['page'] = 1; }
             return $params;
         };
-        $wideNow = ($nearSort === 'popular' || $nationwide);
+        $wideNow = ($nearSort === 'popular' || $nationwide || $artistsView);
         $data = tnRequest('/catalog/v2/events/', $buildParams(!$nationwide, $wideNow));
         $total = (int) ($data['totalCount'] ?? 0);
         $wideAll = null;   // the whole date-ordered best-seller set, when this answer is one
         if ($wideNow) {
-            $wideAll = soHomeFeedByDate(soHomeFeedFormat($data['results'] ?? [], SO_HOME_FEED_WIDE));
+            $wideRaw = soHomeFeedFormat($data['results'] ?? [], SO_HOME_FEED_WIDE);
+            $wideAll = $artistsView ? $wideRaw : soHomeFeedByDate($wideRaw);   // artists keep the API's own ranking for the chosen sort
             $events = array_slice($wideAll, ($page - 1) * 12, 12);
         } else {
             $events = soHomeFeedFormat($data['results'] ?? [], 12);
@@ -112,7 +117,8 @@ if ($kind === 'near') {
         // Nothing within 250 miles: "closest" would mean a 1,000 mile trip, so show what is popular across the country instead.
         if ($page === 1 && !$nationwide && $nearSort === 'distance' && $radius === 0 && $events && $closest !== null && $closest > SO_NEAR_FAR_MILES) {
             $nw = tnRequest('/catalog/v2/events/', $buildParams(false, true));
-            $nwAll = soHomeFeedByDate(soHomeFeedFormat($nw['results'] ?? [], SO_HOME_FEED_WIDE));
+            $nwRaw = soHomeFeedFormat($nw['results'] ?? [], SO_HOME_FEED_WIDE);
+            $nwAll = $artistsView ? $nwRaw : soHomeFeedByDate($nwRaw);
             if ($nwAll) {
                 $wideAll = $nwAll; $events = array_slice($nwAll, 0, 12); $total = (int) ($nw['totalCount'] ?? 0); $scope = 'nationwide'; $nationwide = true;
             }
@@ -128,7 +134,18 @@ if ($kind === 'near') {
             'total' => $total,
             'hasMore' => $wideAll !== null ? $page * 12 < count($wideAll) : $page * 12 < $total,
         ];
-        if ($out['events'] || $page > 1) cache_set('home_feed_' . $nearKey, $out);
+        if ($artistsView) {
+            // The artists of the whole sample, paged here; 'events' stays empty so an old script reading it shows nothing instead of a wrong list.
+            $closestArtist = null;
+            $artistsAll = soFeedArtistsGroup($wideAll ?? []);
+            foreach ($artistsAll as $a) { if ($a['dist'] !== null && ($closestArtist === null || $a['dist'] < $closestArtist)) $closestArtist = $a['dist']; }
+            $out['closest'] = $closestArtist;
+            $out['artists'] = soFeedArtistsPage($artistsAll, $page, SO_HOME_FEED_ARTISTS_PER_PAGE);
+            $out['events'] = [];
+            $out['total'] = count($artistsAll);
+            $out['hasMore'] = $page * SO_HOME_FEED_ARTISTS_PER_PAGE < count($artistsAll);
+            if ($out['artists'] || $page > 1) cache_set('home_feed_' . $nearKey, $out);
+        } elseif ($out['events'] || $page > 1) cache_set('home_feed_' . $nearKey, $out);
         header('Cache-Control: public, max-age=300');
         echo json_encode($out);
     } catch (Throwable $e) {
@@ -207,6 +224,8 @@ function soHomeFeedFormat(array $events, int $max = 10): array {
             'dist' => isset($event['geoLocation']['distance']['distance']) ? (int) round($event['geoLocation']['distance']['distance']) : null,
             'price' => $event['pricingInfo']['lowPrice']['text']['formatted'] ?? '',
             'performer' => $event['performers'][0]['name'] ?? '',
+            'performerId' => (int) ($event['performers'][0]['id'] ?? 0),
+            'priceValue' => $event['pricingInfo']['lowPrice']['value'] ?? null,
             'tab' => $tab,
             'defaultCategory' => soHomeFeedCategory($event['defaultCategory'] ?? []),
             'placeholder' => getCategoryFallbackImage($event['defaultCategory'] ?? [], $tab),

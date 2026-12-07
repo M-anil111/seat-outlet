@@ -311,6 +311,8 @@ jobs:
       - name: A category with no events answers 200 from the catalog copy, and still 503 when the feed is really down
         run: php tools/test-listing-bulk-zero.php
 
+      - name: The near-you block lists artists (grouping, ranking, paging, wiring)
+        run: php tools/test-feed-artists.php
       - name: The near-you section holds its place and cannot stay as placeholders
         run: php tools/test-near-pending.php
       - name: Template SEO - category lookups are scoped, and the checklist tool reads pages correctly
