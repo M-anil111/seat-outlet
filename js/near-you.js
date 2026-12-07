@@ -13,6 +13,7 @@
   var locBtn = $('[data-so-loc]'), locLabel = $('[data-so-loc-label]'), locPop = $('[data-so-loc-pop]');
   var locInput = $('#soNearInput'), locHere = $('[data-so-loc-here]');
   var near = $('[data-so-near]'), grid = $('[data-so-near-grid]'), more = $('[data-so-near-more]'), title = $('[data-so-near-title]');
+  if (near) near.setAttribute('data-so-live', '1');   // the script runs: the page's 10 second give-up timer (functions.php) leaves the section alone
   // One filter state for the whole page. It comes from the address (the server printed it into the data attributes), so a
   // filtered view can be copied and shared; changing a chip updates the address and refreshes both the grid and the list.
   var DEFAULTS = { when: '', sort: 'distance', radius: '0', max: '0' };
@@ -118,7 +119,7 @@
     if ((!state.lat || !state.lng) && !state.anywhere) { near.hidden = true; return; }
     var my = ++state.token;
     state.page = page;
-    if (page === 1) { grid.innerHTML = skeleton(4); near.hidden = false; more.hidden = true; state.nw = false; grid.classList.remove('is-expanded'); }
+    if (page === 1) { if (!grid.querySelector('.so-row-skel')) grid.innerHTML = skeleton(8); near.hidden = false; more.hidden = true; state.nw = false; grid.classList.remove('is-expanded'); }
     more.disabled = true;
     if (page > 1) { more.textContent = 'Loading...'; more.setAttribute('aria-busy', 'true'); }
     var qs = 'kind=near&cat=' + encodeURIComponent(cat) + (catId !== '0' ? '&catid=' + encodeURIComponent(catId) : '') + '&when=' + encodeURIComponent(state.when) + '&sort=' + encodeURIComponent(state.sort) + '&radius=' + encodeURIComponent(state.radius) + '&max=' + encodeURIComponent(state.max) + (state.nw ? '&nw=1' : '') + '&page=' + page +

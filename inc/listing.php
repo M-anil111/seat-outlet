@@ -542,3 +542,8 @@ function soRenderFilterBar(array $groups, callable $hrefFor, string $ariaLabel =
     }
     echo '</div>';
 }
+
+/** n placeholder rows for the "near you" section (the same markup js/near-you.js prints while it loads), so the section holds its place from the first paint. */
+function soNearSkeletonRows(int $n): string {
+    return str_repeat('<div class="so-row-skel" aria-hidden="true"><span class="so-evc__sk so-row-skel__date"></span><span class="so-row-skel__txt"><span class="so-evc__sk so-evc__sk--title"></span><span class="so-evc__sk so-evc__sk--line"></span></span></div>', max(0, $n));
+}

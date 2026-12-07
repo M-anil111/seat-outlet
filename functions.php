@@ -2372,11 +2372,16 @@ function renderExploreBar($basePath, array $opts = []) {
             ?>
         </div>
         <?php if (!empty($opts['dateStrip']) && is_array($opts['dateStrip'])) soRenderDateStrip($opts['dateStrip']); ?>
-        <section class="so-near" data-so-near hidden aria-live="polite">
+        <?php /* Printed open with eight placeholder rows (not hidden): near-you.js fills it for every visitor (their area, else the nationwide list), and a section that
+                  appeared later pushed the ad slot and the list below it down the screen (layout shift 0.12 on category pages, 5 Dec 2026). Without scripting the CSS keeps it hidden. */ ?>
+        <section class="so-near so-near--pending" data-so-near aria-live="polite">
             <h2 class="so-near__title" data-so-near-title>Explore <?php echo htmlspecialchars($noun, ENT_QUOTES, 'UTF-8'); ?> near you</h2>
-            <div class="list-category-bg so-near__card"><div class="section-artist-content event-row-all so-near__list" data-so-near-grid></div></div>
+            <div class="list-category-bg so-near__card"><div class="section-artist-content event-row-all so-near__list" data-so-near-grid><?php echo soNearSkeletonRows(8); ?></div></div>
             <button type="button" class="so-near__more" data-so-near-more hidden>See more</button>
         </section>
+        <?php /* If near-you.js never starts (blocked, failed to load), the placeholder rows would stay: near-you.js sets data-so-live when it starts, and this hides the section after 10 s if the attribute is still missing (the so-near--pending class stays, so the critical CSS keeps the no-scripting rule). */ ?>
+        <script<?php echo soCspNonceAttr(); ?>>setTimeout(function(){var s=document.querySelector('[data-so-near]:not([data-so-live])');if(s)s.hidden=true;},10000);</script>
+        <noscript><style>.so-near--pending{display:none}</style></noscript><?php /* browsers without scripting: hidden from the first paint, with no wait for the stylesheet (the critical CSS generator runs with scripting on and cannot keep a scripting:none rule) */ ?>
         <?php echo function_exists('soAdSlot') ? soAdSlot('mid') : ''; ?>
         <h2 class="so-allhead">All <?php echo htmlspecialchars($noun, ENT_QUOTES, 'UTF-8'); ?> in the USA</h2>
     </div>
