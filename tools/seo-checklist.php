@@ -69,13 +69,20 @@ function slcAnalyse(string $html, string $path, string $keyword): array {
     // Images.
     $imgs = $xp->query('//img'); $noAlt = 0; $noLazy = 0; $noSize = 0;
     foreach ($imgs as $i => $im) {
-        if (trim($im->getAttribute('alt')) === '' && $im->getAttribute('role') !== 'presentation' && $im->getAttribute('aria-hidden') !== 'true') $noAlt++;
+        if (!$im->hasAttribute('alt') && $im->getAttribute('role') !== 'presentation' && $im->getAttribute('aria-hidden') !== 'true') $noAlt++;
         if ($i > 1 && $im->getAttribute('loading') !== 'lazy' && $im->getAttribute('fetchpriority') !== 'high') $noLazy++;
         if (!$im->hasAttribute('width') || !$im->hasAttribute('height')) $noSize++;
     }
 
     // Headings outline and paragraphs.
     $h2 = $xp->query('//main//h2')->length;
+    // Outline: levels in page order never jump down by more than one (an H2 followed by an H4 skips a level).
+    $outlineJumps = 0; $prevLevel = 0;
+    foreach ($xp->query('//main//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6]') as $hn) {
+        $lvl = (int) substr($hn->nodeName, 1);
+        if ($prevLevel > 0 && $lvl > $prevLevel + 1) $outlineJumps++;
+        $prevLevel = $lvl;
+    }
     $h2Kw = 0; foreach ($xp->query('//main//h2|//main//h3') as $h) { if ($has($text($h))) $h2Kw++; }
     $longP = 0; foreach ($xp->query('//main//p') as $p) { if ($words($text($p)) > 120) $longP++; }
 
@@ -104,9 +111,10 @@ function slcAnalyse(string $html, string $path, string $keyword): array {
     $ck('keyword_count', $kwCount >= $wantMin && $kwCount <= $wantMax, "keyword x$kwCount in $wc words (want $wantMin-$wantMax)");
     $ck('keyword_in_anchor', $kwAnchors >= 1, "$kwAnchors link(s) with the keyword");
     $ck('keyword_in_subheading', $h2Kw >= 1, "$h2Kw subheading(s) with the keyword");
-    $ck('heading_outline', $h2 >= 2, "$h2 H2 in main");
+    $ck('heading_outline', $h2 >= 2 && $outlineJumps === 0, "$h2 H2 in main, $outlineJumps skipped heading level(s)");
     $ck('short_paragraphs', $longP === 0, "$longP paragraph(s) over 120 words");
     $ck('internal_links', $inLinks >= 3, "$inLinks internal link(s)");
+    $ck('external_links', $exLinks >= 1, "$exLinks external link(s)");
     $ck('descriptive_anchors', $badAnchors === 0, "$badAnchors generic anchor(s)");
     $ck('images_alt', $noAlt === 0, "$noAlt of " . $imgs->length . ' images without alt');
     $ck('images_lazy_and_sized', $noLazy === 0 && $noSize === 0, "$noLazy not lazy (after the first two), $noSize without width/height");
@@ -127,6 +135,7 @@ if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE
     $rows = [];
     foreach (explode(',', (string) $opt['pages']) as $spec) {
         [$path, $kwp] = array_pad(explode(':', $spec, 2), 2, '');
+        if (trim($kwp) === '') $kwp = 'auto';   // "/path" alone reads the page's own focus keyword
         $ctx = stream_context_create(['http' => ['timeout' => 120, 'ignore_errors' => true, 'header' => "User-Agent: seo-checklist\r\n"]]);
         $html = @file_get_contents($base . $path, false, $ctx);
         $code = 0; foreach ($http_response_header ?? [] as $h) { if (preg_match('#^HTTP/\S+ (\d{3})#', $h, $m)) $code = (int) $m[1]; }
@@ -141,6 +150,6 @@ if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE
     foreach ($rows as $r) {
         if (!isset($r['checks'])) { echo "| {$r['path']} | - | {$r['status']} | - | {$r['error']} |\n"; continue; }
         $fail = []; foreach ($r['checks'] as $k => [$ok, $msg]) { if (!$ok) $fail[] = "$k ($msg)"; }
-        echo "| {$r['path']} | {$r['keyword']} | {$r['status']} | " . (count($r['checks']) - count($fail)) . '/' . count($r['checks']) . ' | ' . ($fail ? implode('; ', $fail) : 'none') . " |\n";
+        echo '| ' . str_replace('|', '\\|', $r['path']) . " | " . str_replace('|', '\\|', $r['keyword']) . " | {$r['status']} | " . (count($r['checks']) - count($fail)) . '/' . count($r['checks']) . ' | ' . ($fail ? str_replace('|', '\\|', implode('; ', $fail)) : 'none') . " |\n";
     }
 }
