@@ -313,6 +313,8 @@ jobs:
 
       - name: The near-you block lists artists (grouping, ranking, paging, wiring)
         run: php tools/test-feed-artists.php
+      - name: Right-column tools (next up, quick filters, quick find) state only facts and are wired into the pages
+        run: php tools/test-side-panel.php
       - name: The near-you section holds its place and cannot stay as placeholders
         run: php tools/test-near-pending.php
       - name: Template SEO - category lookups are scoped, and the checklist tool reads pages correctly

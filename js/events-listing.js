@@ -889,3 +889,47 @@ document.addEventListener('click', function (e) {
   if (window.MutationObserver) new MutationObserver(function () { build(); }).observe(list, { childList: true });
   }
 })();
+
+/* Quick find (right column, inc/side-panel.php): narrows the dates already on the page as you type. It only hides rows (class so-find-hide),
+   so the list, the date strip and the load-more button keep working. With nothing typed every row is shown. Rows loaded later by "More events"
+   are matched too. Without JavaScript the box is hidden by the page itself. */
+(function () {
+  var box = document.querySelector('[data-so-find]');
+  var list = document.getElementById('eventsSection');
+  var hint = document.querySelector('[data-so-find-hint]');
+  if (!box || !list) return;
+  function rows() { return Array.prototype.slice.call(list.querySelectorAll('.performer-event-item')); }
+  function words(s) { return String(s || '').toLowerCase().split(/\s+/).filter(Boolean); }
+  function weight(row) { return parseInt(row.getAttribute('data-so-count') || '1', 10) || 1; }
+  function textOf(row) {
+    // Only what the visitor reads about the event: not screen-reader labels or the button text ("tickets" would match every row).
+    var copy = row.cloneNode(true);
+    copy.querySelectorAll('.visually-hidden, button, .btn').forEach(function (el) { el.remove(); });
+    return (copy.textContent || '').toLowerCase();
+  }
+  function apply() {
+    var q = words(box.value), all = rows(), shown = 0, total = 0;
+    all.forEach(function (row) {
+      var ok = q.every(function (w) { return textOf(row).indexOf(w) !== -1; });
+      row.classList.toggle('so-find-hide', !ok);
+      total += weight(row);
+      // A match behind the "Show all" cap is not on screen yet: count only rows that are rendered.
+      if (ok && row.offsetParent !== null) shown += weight(row);
+    });
+    if (!hint) return;
+    hint.textContent = '';
+    if (!q.length) return;
+    var more = document.getElementById('loadMoreBtn');
+    var moreOnServer = more && !more.classList.contains('d-none');
+    hint.appendChild(document.createTextNode(shown === 0 ? 'No dates on this page match. ' : 'Showing ' + shown + ' of ' + total + ' dates on this page. '));
+    if (shown === 0 || moreOnServer) {
+      var a = document.createElement('a');
+      a.href = '/search?keywordHeader=' + encodeURIComponent(box.value.trim());
+      a.textContent = 'Search the whole site';
+      hint.appendChild(a);
+    }
+  }
+  box.addEventListener('input', apply);
+  box.addEventListener('keydown', function (e) { if (e.key === 'Enter') e.preventDefault(); });
+  if (window.MutationObserver) new MutationObserver(function () { if (box.value.trim()) apply(); }).observe(list, { childList: true });
+})();

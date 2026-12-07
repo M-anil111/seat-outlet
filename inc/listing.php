@@ -473,6 +473,7 @@ function soRenderListingPage(array $o): void {
 				</div>
 				<div id="secondary" class="sidebar col-sm-12 col-md-4">
 					<div class="sticky-top sidebar-inner">
+						<?php echo soSidePanel(['events' => $o['body']['events'] ?? [], 'basePath' => $o['basePath'], 'when' => (string) $o['when'], 'sort' => (string) $o['sort'], 'max' => (int) $o['max'], 'defaultSort' => (string) $o['defaultSort'], 'filters' => true]); ?>
 						<div class="guarantee-card d-flex align-items-center justify-content-between" data-bs-toggle="modal" data-bs-target="#staticBackdrop">
 							<div class="guarantee">
 								<strong>Shop Tickets Worry Free</strong><br>

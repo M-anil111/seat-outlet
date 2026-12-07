@@ -393,6 +393,7 @@ soPageHero([
 								<i class="bi bi-shield-check"></i>
 							</div>
 						</div>
+						<?php echo soSidePanel(['events' => $events, 'next' => false]); ?>
 						<?php if ($priceSnapshot['priced'] > 1) { ?>
 						<div class="price-snapshot-card mt-3">
 							<div class="next-event-label">Price guide</div>

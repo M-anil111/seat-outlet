@@ -5905,6 +5905,7 @@ function renderArtistLocationPage(string $dimension, string $urlPrefix): void {
                         </div>
                     <div id="secondary" class="sidebar col-sm-12 col-md-4">
                         <div class="sticky-top sidebar-inner">
+                            <?php echo soSidePanel(['events' => $events ?? [], 'next' => false]); ?>
                             <div class="guarantee-card d-flex align-items-center justify-content-between" data-bs-toggle="modal" data-bs-target="#staticBackdrop">
                                 <div class="guarantee">
                                     <strong>Shop Tickets Worry Free</strong><br>
@@ -6214,6 +6215,7 @@ function renderCategoryLocationPage(string $categoryKey, string $categoryLabel, 
                         <?php renderLocationCategoryLinks($dimension, $locationValue, $locationLabel, $urlPrefix); ?>
                     <div id="secondary" class="sidebar col-sm-12 col-md-4">
                         <div class="sticky-top sidebar-inner">
+                            <?php echo soSidePanel(['events' => $events ?? []]); ?>
                             <div class="guarantee-card d-flex align-items-center justify-content-between" data-bs-toggle="modal" data-bs-target="#staticBackdrop">
                                 <div class="guarantee">
                                     <strong>Shop Tickets Worry Free</strong><br>
@@ -6973,6 +6975,7 @@ require_once __DIR__ . '/inc/trust-block.php';   // soBuyerGuaranteeSection(): B
 require_once __DIR__ . '/inc/page-hero.php';   // soPageHero(): the one page header card (artist, venue, city, search, category, hubs)
 require_once __DIR__ . '/inc/listing.php';  // listing rows, festival grouping, empty states, price filter
 require_once __DIR__ . '/inc/feed-artists.php';  // the artists performing near you (category and hub pages)
+require_once __DIR__ . '/inc/side-panel.php';  // right-hand column tools: next up, quick filters, quick find
 require_once __DIR__ . '/inc/date-strip.php';  // the row of day pills under the header of every events list
 require_once __DIR__ . '/inc/entity-pages.php';     // strict ids, canonical redirects, zero-event bookkeeping
 require_once __DIR__ . '/inc/css-groups.php';        // soCssBundleFiles(): the stylesheet files for this page type
