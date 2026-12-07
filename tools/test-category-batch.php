@@ -69,7 +69,7 @@ file_put_contents(tnTokenCacheFile(), json_encode(["token" => "mock-token", "exp
 echo soSlug("category", "Zq Batch", ' . $catId . '), "\n";
 [$w, $s] = listingRequestState("soonest");
 require_once ' . var_export($root . '/inc/seo-category.php', true) . ';
-$cheapSoon = [["/catalog/v2/events/", locationListingParams(soCategoryEventsFilter(' . $catId . '), 1, 1, "", "price"), 1800], ["/catalog/v2/events/", locationListingParams(soCategoryEventsFilter(' . $catId . '), 1, 1, "", "soonest"), 1800]];
+$cheapSoon = [soCategoryCheapestSpec(' . $catId . '), soCategorySoonestSpec(' . $catId . ')];
 foreach (array_merge([tnCatByIdSpec(' . $catId . '), soCategoryDataSpec(' . $catId . '), soCategoryListSpec(' . $catId . ', 20, $w, $s, 0)], $cheapSoon) as $r) { @unlink(cache_file_path(tnCacheKey($r[0], $r[1]))); @unlink(cache_file_path(tnCacheKey($r[0], $r[1]) . "_nf")); }
 foreach (glob(cache_dir() . "tn_bucket*.json") ?: [] as $f) @unlink($f);
 foreach (glob(cache_dir() . "tn_breaker*") ?: [] as $f) @unlink($f);

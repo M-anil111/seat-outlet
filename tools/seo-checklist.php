@@ -19,9 +19,10 @@ require_once __DIR__ . '/../inc/cli-guard.php';
 /** Pure: runs the checklist on one HTML string. Returns ['checks' => [key => [pass(bool), message]], 'facts' => [...]]. */
 function slcAnalyse(string $html, string $path, string $keyword): array {
     $dom = new DOMDocument();
-    libxml_use_internal_errors(true);
+    $prevInternal = libxml_use_internal_errors(true);   // restored below: the caller's libxml mode is not ours to change
     $dom->loadHTML('<?xml encoding="utf-8"?>' . $html);
     libxml_clear_errors();
+    libxml_use_internal_errors($prevInternal);
     $xp = new DOMXPath($dom);
     if (strtolower(trim($keyword)) === 'auto') {   // the page's own focus keyword: the label strip every template prints above the header (soFocusKeyword)
         $strip = $xp->query('//*[contains(concat(" ", normalize-space(@class), " "), " so-keyword-h1 ")]')->item(0);
@@ -75,16 +76,17 @@ function slcAnalyse(string $html, string $path, string $keyword): array {
     }
 
     // Headings outline and paragraphs.
-    $h2 = $xp->query('//main//h2')->length;
+    $scope = $xp->query('//main')->length ? '//main' : '//body';   // the same fallback as the body text: a page without <main> is still read
+    $h2 = $xp->query($scope . '//h2')->length;
     // Outline: levels in page order never jump down by more than one (an H2 followed by an H4 skips a level).
     $outlineJumps = 0; $prevLevel = 0;
-    foreach ($xp->query('//main//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6]') as $hn) {
+    foreach ($xp->query($scope . '//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6]') as $hn) {
         $lvl = (int) substr($hn->nodeName, 1);
         if ($prevLevel > 0 && $lvl > $prevLevel + 1) $outlineJumps++;
         $prevLevel = $lvl;
     }
-    $h2Kw = 0; foreach ($xp->query('//main//h2|//main//h3') as $h) { if ($has($text($h))) $h2Kw++; }
-    $longP = 0; foreach ($xp->query('//main//p') as $p) { if ($words($text($p)) > 120) $longP++; }
+    $h2Kw = 0; foreach ($xp->query($scope . '//h2|' . $scope . '//h3') as $h) { if ($has($text($h))) $h2Kw++; }
+    $longP = 0; foreach ($xp->query($scope . '//p') as $p) { if ($words($text($p)) > 120) $longP++; }
 
     // Structured data.
     $types = []; $badJson = 0;
@@ -96,7 +98,7 @@ function slcAnalyse(string $html, string $path, string $keyword): array {
     $meta = function (string $q) use ($xp): string { $n = $xp->query($q)->item(0); return $n ? trim($n->nodeValue) : ''; };
     $slug = trim($path, '/');
     $slugKw = $kw !== '' && (strpos($slug, str_replace(' ', '-', $kw)) !== false || count(array_filter(explode(' ', $kw), fn($w) => strlen($w) > 1 && $w !== 'in' && strpos($slug, $w) !== false)) >= max(1, (int) ceil(count(explode(' ', $kw)) / 2)));
-    $cta = $xp->query('//main//a[contains(concat(" ", normalize-space(@class), " "), " btn ")]|//main//button|//main//form')->length;
+    $cta = $xp->query($scope . '//a[contains(concat(" ", normalize-space(@class), " "), " btn ")]|' . $scope . '//button|' . $scope . '//form')->length;
 
     $c = [];
     $ck = function (string $k, bool $ok, string $msg) use (&$c) { $c[$k] = [$ok, $msg]; };

@@ -47,7 +47,11 @@ try {
     $r = slcAnalyse($good, '/artist/zq-band', 'auto');
     stCheck('auto reads the page focus keyword from the label strip', $r['keyword'], 'Zq Band Tickets');
     $fails = array_keys(array_filter($r['checks'], fn($c) => !$c[0]));
-    stCheck('a well-formed page passes except the keyword count of a short page', array_diff($fails, ['keyword_count', 'description_keyword']), []);
+    stCheck('a well-formed page passes every check', $fails, []);
+    $silent = slcAnalyse('<html><body><main><h1>Other</h1><p>Nothing about the topic here.</p></main></body></html>', '/x', 'zq band tickets');
+    stCheck('a page that never says the keyword fails the keyword count', $silent['checks']['keyword_count'][0], false);
+    $noMain = slcAnalyse('<html><body><h1>A</h1><h2>B</h2><h2>C</h2><a class="btn" href="/x">Go</a></body></html>', '/x', 'a');
+    stCheck('a page without <main> still gets its headings and CTA read', [$noMain['checks']['heading_outline'][0], $noMain['checks']['call_to_action'][0]], [true, true]);
     $bad = slcAnalyse('<html><head><title>x</title></head><body><main><h1>One</h1><h1>Two</h1><p>text</p><img src="a.png"></main></body></html>', '/x', 'zq band tickets');
     foreach (['title_keyword', 'one_h1', 'h1_keyword', 'description_keyword', 'images_alt', 'canonical', 'og_tags', 'schema_valid', 'call_to_action'] as $k) {
         stCheck("a bare page fails $k", $bad['checks'][$k][0], false);
