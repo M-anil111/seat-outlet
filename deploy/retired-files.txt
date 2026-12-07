@@ -5,7 +5,6 @@ sitemap-serve.php
 sitemap-style.php
 inc/sitemap-legacy.php
 sitemaps/sitemap-index.xml
-css/style.event.3.min.css
 login.php
 register.php
 account.php
