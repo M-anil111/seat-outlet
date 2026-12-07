@@ -165,11 +165,11 @@ $qs = function (array $over) use ($search, $status, $type, $page) {
                                 <td class="text-secondary"><?php echo htmlspecialchars($row['updated_at'], ENT_QUOTES, 'UTF-8'); ?></td>
                                 <td>
                                     <div class="btn-list flex-nowrap">
-                                        <a class="btn btn-sm" href="images-form?id=<?php echo (int) $row['ID']; ?>">Set image</a>
+                                        <a class="btn btn-sm" href="images-form?id=<?php echo (int) ($row['ID'] ?? $row['id'] ?? 0); ?>">Set image</a>
                                         <?php if ($row['status'] !== 'pending'): ?>
                                         <form method="post" action="images-action" class="d-inline">
                                             <input type="hidden" name="csrf_token" value="<?php echo admin_csrf_token(); ?>">
-                                            <input type="hidden" name="id" value="<?php echo (int) $row['ID']; ?>">
+                                            <input type="hidden" name="id" value="<?php echo (int) ($row['ID'] ?? $row['id'] ?? 0); ?>">
                                             <input type="hidden" name="do" value="retry">
                                             <button class="btn btn-sm btn-outline-secondary" type="submit" title="Clear and let the cron resolve it again">Re-resolve</button>
                                         </form>
