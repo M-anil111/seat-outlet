@@ -58,6 +58,10 @@ function soCategoryData($id) {
         $out['venues']  = array_slice(array_values($venues), 0, 8);
         $out['cities']  = array_slice(array_values($cities), 0, 10);
 
+        // The two summary lookups below only make sense when the category has events and the API answered: with the API down, or nothing on sale,
+        // they would be two more calls (each waiting on the budget or a timeout) for facts that cannot exist.
+        if ($out['total'] <= 0) return $out;
+
         // The cheapest listed price across the whole category (the 100-event sample above is only the popular ones).
         $cheap = tnRequest('/catalog/v2/events/', locationListingParams(soCategoryEventsFilter($id), 1, 1, '', 'price'), 'GET', 1800);
         $cv = $cheap['results'][0]['pricingInfo']['lowPrice']['value'] ?? null;
