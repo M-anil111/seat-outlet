@@ -71,7 +71,7 @@
     var away = a.dist != null ? (a.dist < 3 ? 'nearby' : a.dist + ' mi') : '';
     var place = [a.loc, away].filter(Boolean).join(' · ');
     var price = a.from ? 'From ' + a.from : '';
-    if (a.shows > 1) price += (price ? ' · ' : '') + a.shows + ' shows';
+    if (a.shows > 0) price += (price ? ' · ' : '') + a.shows + (a.shows === 1 ? ' show' : ' shows');
     return '<a class="so-feed-card so-art" href="' + esc(a.url) + '">' +
       '<div class="so-feed-card__img"><img src="' + esc(a.img) + '" alt="' + esc(a.name) + ' tickets" width="250" height="250" decoding="async"' + (i < 4 ? '' : ' loading="lazy"') + '>' +
       (day ? '<span class="so-feed-card__badge">' + esc(day) + '</span>' : '') + '</div>' +

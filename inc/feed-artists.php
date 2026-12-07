@@ -32,13 +32,17 @@ function soFeedArtistNoun(string $family): string {
 function soFeedArtistLabel(string $pageNoun, string $family): string {
     $noun = soFeedArtistNoun($family);
     $pageNoun = trim($pageNoun);
-    if (preg_match('/^(.+?)\s+events$/i', $pageNoun, $m) && $m[1] !== '') return $m[1] . ' ' . $noun;
+    if (preg_match('/^(.+?)\s+events$/i', $pageNoun, $m) && $m[1] !== '') {
+        // A festival category page sits under the concerts family but lists festivals ("music festivals"), not artists performing at them.
+        if (preg_match('/festival/i', $m[1])) return $m[1];
+        return $m[1] . ' ' . $noun;
+    }
     return $noun;
 }
 
 /**
  * Groups formatted events (soHomeFeedFormat()) by performer. The order is the order of each performer's first event, so the API's ranking carries over.
- * Events without a performer id and name are skipped. Each artist: id, name, slug, nextIso, next (the next date as text), venue, loc, dist (the
+ * Events without a performer id and name are skipped. Each artist: id, name, nextTs, nextIso, next (the next date as text), venue, loc, dist (the
  * nearest of its events, miles, or null), shows (how many of its events the sample holds), from (the lowest listed price as text), fromValue,
  * category (for the fallback picture).
  *
@@ -51,12 +55,14 @@ function soFeedArtistsGroup(array $events, int $max = 48): array {
         $name = trim((string) ($e['performer'] ?? ''));
         if ($id <= 0 || $name === '') continue;
         $iso = (string) ($e['iso'] ?? '');
+        // The sortable moment of the event (date and time): a later show on the same day must not win over an earlier one when the API order is not chronological.
+        $ts = isset($e['ts']) && is_numeric($e['ts']) ? (int) $e['ts'] : ($iso !== '' ? (int) strtotime($iso) : 0);
         $dist = isset($e['dist']) && $e['dist'] !== null ? (int) $e['dist'] : null;
         $val = isset($e['priceValue']) && is_numeric($e['priceValue']) && (float) $e['priceValue'] > 0 ? (float) $e['priceValue'] : null;
         if (!isset($out[$id])) {
             if (count($out) >= $max) continue;
             $out[$id] = [
-                'id' => $id, 'name' => $name, 'slug' => soSlug('performer', $name, $id),
+                'id' => $id, 'name' => $name, 'nextTs' => $ts,
                 'nextIso' => $iso, 'next' => (string) ($e['date'] ?? ''), 'venue' => (string) ($e['venue'] ?? ''), 'loc' => (string) ($e['loc'] ?? ''),
                 'dist' => $dist, 'shows' => 0, 'from' => '', 'fromValue' => null,
                 'category' => $e['defaultCategory'] ?? [], 'tab' => (string) ($e['tab'] ?? ''),
@@ -65,8 +71,8 @@ function soFeedArtistsGroup(array $events, int $max = 48): array {
         $a = &$out[$id];
         $a['shows']++;
         // The soonest dated event is the "next show"; an undated one never replaces a dated one.
-        if ($iso !== '' && ($a['nextIso'] === '' || $iso < $a['nextIso'])) {
-            $a['nextIso'] = $iso; $a['next'] = (string) ($e['date'] ?? ''); $a['venue'] = (string) ($e['venue'] ?? ''); $a['loc'] = (string) ($e['loc'] ?? '');
+        if ($iso !== '' && ($a['nextIso'] === '' || $ts < $a['nextTs'])) {
+            $a['nextTs'] = $ts; $a['nextIso'] = $iso; $a['next'] = (string) ($e['date'] ?? ''); $a['venue'] = (string) ($e['venue'] ?? ''); $a['loc'] = (string) ($e['loc'] ?? '');
         }
         if ($dist !== null && ($a['dist'] === null || $dist < $a['dist'])) $a['dist'] = $dist;
         if ($val !== null && ($a['fromValue'] === null || $val < $a['fromValue'])) { $a['fromValue'] = $val; $a['from'] = (string) ($e['price'] ?? ''); }
@@ -81,6 +87,13 @@ function soFeedArtistsGroup(array $events, int $max = 48): array {
  */
 function soFeedArtistsPage(array $artists, int $page, int $per): array {
     $slice = array_slice($artists, max(0, ($page - 1) * $per), $per);
+    // One query for the page's slugs and one for its pictures, not one of each per card.
+    $warm = []; $keys = [];
+    foreach ($slice as $a) {
+        $warm[] = ['performer', (int) $a['id']];
+        $keys[] = imageEntityKey(imageEntityTypeForPerformer(is_array($a['category']) ? $a['category'] : []), $a['name']);
+    }
+    if ($warm) { soSlugWarm($warm); imagePrefetch($keys); }
     $out = [];
     foreach ($slice as $a) {
         $cat = is_array($a['category']) ? $a['category'] : [];
@@ -91,7 +104,7 @@ function soFeedArtistsPage(array $artists, int $page, int $per): array {
             // A picture is decoration: the card shows the category's fallback instead of failing the block.
         }
         $out[] = [
-            'id' => $a['id'], 'name' => $a['name'], 'url' => '/artist/' . $a['slug'], 'img' => (string) ($img['url'] ?? ''), 'real' => !empty($img['real']),
+            'id' => $a['id'], 'name' => $a['name'], 'url' => '/artist/' . soSlug('performer', $a['name'], (int) $a['id']), 'img' => (string) ($img['url'] ?? ''), 'real' => !empty($img['real']),
             'next' => $a['next'], 'nextIso' => $a['nextIso'], 'venue' => $a['venue'], 'loc' => $a['loc'], 'dist' => $a['dist'], 'shows' => $a['shows'], 'from' => $a['from'],
         ];
     }

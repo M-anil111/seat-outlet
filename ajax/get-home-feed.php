@@ -139,7 +139,7 @@ if ($kind === 'near') {
             $closestArtist = null;
             $artistsAll = soFeedArtistsGroup($wideAll ?? []);
             foreach ($artistsAll as $a) { if ($a['dist'] !== null && ($closestArtist === null || $a['dist'] < $closestArtist)) $closestArtist = $a['dist']; }
-            $out['closest'] = $closestArtist;
+            $out['closest'] = $closestArtist !== null ? $closestArtist : $closest;   // after the far-location fallback the nationwide sample has no distances: keep the nearest distance the page asked about
             $out['artists'] = soFeedArtistsPage($artistsAll, $page, SO_HOME_FEED_ARTISTS_PER_PAGE);
             $out['events'] = [];
             $out['total'] = count($artistsAll);
@@ -217,6 +217,7 @@ function soHomeFeedFormat(array $events, int $max = 10): array {
             'name' => $name,
             'slug' => soEventSlug($event),
             'iso' => $ts ? date('Y-m-d', $ts) : '',
+            'ts' => $ts ?: null,
             'time' => (string)($event['date']['text']['time'] ?? ''),
             'date' => $ts ? date('D, M j', $ts) . (($event['date']['text']['time'] ?? '') !== '' ? ', ' . $event['date']['text']['time'] : '') : '',
             'venue' => $event['venue']['text']['name'] ?? '',
