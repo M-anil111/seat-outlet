@@ -17,6 +17,16 @@ function soCategoryDataSpec(int $id): array {
     return ['/catalog/v2/events/', locationListingParams(soCategoryEventsFilter($id), 100, 1, '', 'popular'), 1800];
 }
 
+/** The cheapest-price lookup, [endpoint, params, ttl]: one event, lowest price first, across the whole category. soCategoryData() sends it; the tests clear its cache entry. */
+function soCategoryCheapestSpec(int $id): array {
+    return ['/catalog/v2/events/', locationListingParams(soCategoryEventsFilter($id), 1, 1, '', 'price'), 1800];
+}
+
+/** The next-event lookup, [endpoint, params, ttl]: one event, soonest first, across the whole category. */
+function soCategorySoonestSpec(int $id): array {
+    return ['/catalog/v2/events/', locationListingParams(soCategoryEventsFilter($id), 1, 1, '', 'soonest'), 1800];
+}
+
 /** The category page's own list (page 1, the visitor's date, sort and price filters), [endpoint, params]. */
 function soCategoryListSpec(int $id, int $perPage, string $when, string $sort, int $maxPrice): array {
     return ['/catalog/v2/events/', locationListingParams(soCategoryEventsFilter($id), $perPage, 1, $when, $sort, $maxPrice)];
@@ -58,12 +68,19 @@ function soCategoryData($id) {
         $out['venues']  = array_slice(array_values($venues), 0, 8);
         $out['cities']  = array_slice(array_values($cities), 0, 10);
 
+        // The two summary lookups below only make sense when the category has events and the API answered: with the API down, or nothing on sale,
+        // they would be two more calls (each waiting on the budget or a timeout) for facts that cannot exist. A stale cached listing keeps the count
+        // positive during an outage, so an open circuit (a recent live failure) skips them too; then no live call is made for them either way.
+        if ($out['total'] <= 0 || tnBreakerOpen()) return $out;
+
         // The cheapest listed price across the whole category (the 100-event sample above is only the popular ones).
-        $cheap = tnRequest('/catalog/v2/events/', locationListingParams($filter, 1, 1, '', 'price'), 'GET', 1800);
+        [$cheapEndpoint, $cheapParams, $cheapTtl] = soCategoryCheapestSpec($id);
+        $cheap = tnRequest($cheapEndpoint, $cheapParams, 'GET', $cheapTtl);
         $cv = $cheap['results'][0]['pricingInfo']['lowPrice']['value'] ?? null;
         if (is_numeric($cv) && $cv > 0) $out['min'] = (float) $cv;
 
-        $soon = tnRequest('/catalog/v2/events/', locationListingParams($filter, 1, 1, '', 'soonest'), 'GET', 1800);
+        [$soonEndpoint, $soonParams, $soonTtl] = soCategorySoonestSpec($id);
+        $soon = tnRequest($soonEndpoint, $soonParams, 'GET', $soonTtl);
         $e = $soon['results'][0] ?? null;
         if ($e && ($ts = strtotime($e['date']['date'] ?? ''))) {
             $out['next'] = ['name' => $e['text']['name'] ?? '', 'ts' => $ts, 'venue' => $e['venue']['text']['name'] ?? '', 'city' => trim(($e['city']['text']['name'] ?? '') . ', ' . ($e['stateProvince']['text']['abbr'] ?? ''), ', ')];

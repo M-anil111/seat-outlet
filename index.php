@@ -53,7 +53,7 @@ foreach ($fallbackCategories as $key => $list) {
   <img class="so-hero2__bg" src="/images/home-slider-1440.webp" srcset="/images/home-slider-640.webp 640w, /images/home-slider-1024.webp 1024w, /images/home-slider-1440.webp 1440w" sizes="100vw" alt="Crowd in a large theater watching a live show on stage" width="1440" height="700" fetchpriority="high" decoding="async">
   <div class="so-hero2__shade" aria-hidden="true"></div>
   <div class="container so-hero2__inner">
-    <h1 class="so-hero2__title">Experience <span>live events</span>,<br class="d-none d-md-block"> made easy.</h1>
+    <h1 class="so-hero2__title">Event tickets for <span>live events</span>,<br class="d-none d-md-block"> made easy.</h1>
     <p class="so-hero2__sub">Concerts, sports, theater and more. Compare seats and prices from sellers across our marketplace.</p>
     <button type="button" class="so-hero2__btn" data-so-open-search>Search Events <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
   </div>

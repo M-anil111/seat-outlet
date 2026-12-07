@@ -68,7 +68,9 @@ require_once ' . var_export($root . '/inc/seo-category.php', true) . ';
 file_put_contents(tnTokenCacheFile(), json_encode(["token" => "mock-token", "expires_at" => time() + 3600]));
 echo soSlug("category", "Zq Batch", ' . $catId . '), "\n";
 [$w, $s] = listingRequestState("soonest");
-foreach ([tnCatByIdSpec(' . $catId . '), soCategoryDataSpec(' . $catId . '), soCategoryListSpec(' . $catId . ', 20, $w, $s, 0)] as $r) { @unlink(cache_file_path(tnCacheKey($r[0], $r[1]))); @unlink(cache_file_path(tnCacheKey($r[0], $r[1]) . "_nf")); }
+require_once ' . var_export($root . '/inc/seo-category.php', true) . ';
+$cheapSoon = [soCategoryCheapestSpec(' . $catId . '), soCategorySoonestSpec(' . $catId . ')];
+foreach (array_merge([tnCatByIdSpec(' . $catId . '), soCategoryDataSpec(' . $catId . '), soCategoryListSpec(' . $catId . ', 20, $w, $s, 0)], $cheapSoon) as $r) { @unlink(cache_file_path(tnCacheKey($r[0], $r[1]))); @unlink(cache_file_path(tnCacheKey($r[0], $r[1]) . "_nf")); }
 foreach (glob(cache_dir() . "tn_bucket*.json") ?: [] as $f) @unlink($f);
 foreach (glob(cache_dir() . "tn_breaker*") ?: [] as $f) @unlink($f);
 ');
@@ -101,8 +103,14 @@ $times = array_map(fn($l) => (float) strtok($l, ' '), $calls);
 cbCheck('the cold category page answers 200', $code, 200);
 if ($code !== 200) echo substr(strip_tags($body), 0, 300), "\n", preg_replace('/^.*(Accepted|Closing|Development Server|Listening).*$\n?/m', '', (string) @file_get_contents($tmp . '/site.err')), "\n";
 cbCheck('it shows the event', strpos($body, 'Zq Batch Show') !== false, true);
-cbCheck('three lookups, no more than before', count($calls), 3);
-if (count($calls) !== 3) echo implode("\n", array_map(fn($l) => substr(urldecode($l), 0, 160), $calls)), "\n";
+// The page's two summary lookups (cheapest price, soonest event; one event each, scoped to the category) follow the batch, as they always did:
+// before 5 Dec 2026 they used an undefined filter, so they were sent without the category id and this filter did not see them.
+$summary = array_values(array_filter($calls, fn($l) => (bool) preg_match('/perPage=1(&|$)/', urldecode($l)) && strpos(urldecode($l), '/catalog/v2/events/') !== false));
+$batch = array_values(array_filter($calls, fn($l) => !in_array($l, $summary, true)));
+$times = array_map(fn($l) => (float) strtok($l, ' '), $batch);
+cbCheck('three lookups in the batch, no more than before', count($batch), 3);
+cbCheck('plus the two category summary lookups (cheapest price, soonest event), each scoped to the category', count($summary), 2);
+if (count($batch) !== 3 || count($summary) !== 2) echo implode("\n", array_map(fn($l) => substr(urldecode($l), 0, 160), $calls)), "\n";
 // Arrival times: together within a few ms; one after another, each at least 400 ms after the previous.
 $spread = $times ? max($times) - min($times) : 99.0;
 cbCheck('the three lookups were sent together, not one after another (arrival spread ' . round($spread, 3) . ' s)', $spread < 0.2, true);
