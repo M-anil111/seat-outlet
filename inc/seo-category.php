@@ -59,11 +59,11 @@ function soCategoryData($id) {
         $out['cities']  = array_slice(array_values($cities), 0, 10);
 
         // The cheapest listed price across the whole category (the 100-event sample above is only the popular ones).
-        $cheap = tnRequest('/catalog/v2/events/', locationListingParams($filter, 1, 1, '', 'price'), 'GET', 1800);
+        $cheap = tnRequest('/catalog/v2/events/', locationListingParams(soCategoryEventsFilter($id), 1, 1, '', 'price'), 'GET', 1800);
         $cv = $cheap['results'][0]['pricingInfo']['lowPrice']['value'] ?? null;
         if (is_numeric($cv) && $cv > 0) $out['min'] = (float) $cv;
 
-        $soon = tnRequest('/catalog/v2/events/', locationListingParams($filter, 1, 1, '', 'soonest'), 'GET', 1800);
+        $soon = tnRequest('/catalog/v2/events/', locationListingParams(soCategoryEventsFilter($id), 1, 1, '', 'soonest'), 'GET', 1800);
         $e = $soon['results'][0] ?? null;
         if ($e && ($ts = strtotime($e['date']['date'] ?? ''))) {
             $out['next'] = ['name' => $e['text']['name'] ?? '', 'ts' => $ts, 'venue' => $e['venue']['text']['name'] ?? '', 'city' => trim(($e['city']['text']['name'] ?? '') . ', ' . ($e['stateProvince']['text']['abbr'] ?? ''), ', ')];

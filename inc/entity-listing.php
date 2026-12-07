@@ -90,7 +90,7 @@ function soRenderEntityListing(array $c): void {
         $pageMetaTitle = soTitleUpTo(60, $c['cityLabel'] !== '' ? "Buy $name Tickets in {$c['cityLabel']}" : '', "Buy $name Tickets", "$name Tickets");
         $pageMetaDescription = $total > 0
             ? soSpecPick(155,
-                "Buy tickets to " . soCountWord($total, 'upcoming event') . " at $name" . ($c['cityLabel'] !== '' ? " in {$c['cityLabel']}" : '') . ". Find great seats and book your tickets online today at Seat Outlet before they sell out.",
+                "Buy $name tickets for " . soCountWord($total, 'upcoming event') . ($c['cityLabel'] !== '' ? " in {$c['cityLabel']}" : '') . ". Find great seats and book online today at Seat Outlet before they sell out.",
                 "Buy tickets to events at $name. Find great seats and book online at Seat Outlet before they sell out.",
                 "Buy $name tickets at Seat Outlet before they sell out.")
             : soMetaFit("See upcoming events at $name" . ($c['cityLabel'] !== '' ? " in {$c['cityLabel']}" : '') . '. Nothing is on sale right now: get a price alert or browse nearby venues on Seat Outlet.', 'Every order has a 100% buyer guarantee.');
@@ -109,7 +109,7 @@ function soRenderEntityListing(array $c): void {
                 "Buy tickets to " . soCountWord($total, 'upcoming event') . " in $label. Book online at Seat Outlet before they sell out.",
                 "Buy tickets for events in $label at Seat Outlet before they sell out.")
             : soMetaFit("Find concert, sports and theater tickets in $label. Nothing is on sale right now: browse nearby places on Seat Outlet.", 'Every order has a 100% buyer guarantee.', 'New listings are added every day.');
-        $h1 = "$label Event Tickets";
+        $h1 = "Events in $label";   // the focus keyword, "Events in <city>", is the H1 (it was "<city> Event Tickets", which left the keyword out of the heading)
     }
     $pageCanonicalUrl = HOME_URL . $c['path'];
     $trailFull = array_merge([['label' => 'Home', 'url' => HOME_URL]], $c['trail']);

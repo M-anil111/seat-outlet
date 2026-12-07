@@ -144,7 +144,7 @@ $featured = ($page === 1 && !empty($posts)) ? array_shift($posts) : null;
     <div class="container so-bh__in">
         <div class="so-bh__copy">
             <h1><?php echo htmlspecialchars($activeCat ? $baseTitle : 'Ticket Buying Tips & Event Guides', ENT_QUOTES, 'UTF-8'); ?></h1>
-            <p class="so-np__sub">Plain-English guides to buying tickets safely, planning your night out and finding the right seats.</p>
+            <p class="so-np__sub">Plain-English ticket buying tips and guides: how to buy tickets safely, plan your night out and find the right seats.</p>
             <?php if ($categories) { ?>
             <form class="so-np__pick" method="get" action="/blog">
                 <span class="so-bh__grid" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" focusable="false"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg></span>
