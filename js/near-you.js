@@ -13,6 +13,7 @@
   var locBtn = $('[data-so-loc]'), locLabel = $('[data-so-loc-label]'), locPop = $('[data-so-loc-pop]');
   var locInput = $('#soNearInput'), locHere = $('[data-so-loc-here]');
   var near = $('[data-so-near]'), grid = $('[data-so-near-grid]'), more = $('[data-so-near-more]'), title = $('[data-so-near-title]');
+  if (near) near.classList.remove('so-near--pending');   // the script runs: the page's 10 second give-up timer (functions.php) leaves the section alone
   // One filter state for the whole page. It comes from the address (the server printed it into the data attributes), so a
   // filtered view can be copied and shared; changing a chip updates the address and refreshes both the grid and the list.
   var DEFAULTS = { when: '', sort: 'distance', radius: '0', max: '0' };

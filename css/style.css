@@ -5993,7 +5993,7 @@ main.terms-page .policy-section, main.cookie-page .policy-section { padding-top:
 .so-pop__row:hover, .so-pop__row.is-active { background: #eaf1ff; color: #0b3c91; }
 .so-near { margin: 6px 0 28px; }
 .so-near[hidden] { display: none; }
-@media (scripting: none) { .so-near--pending { display: none; } }   /* the open placeholder section is only for visitors whose browser runs near-you.js */
+@media (scripting: none) { .so-near--pending { display: none; } }   /* the open placeholder section is only for browsers that run scripts; the page hides it after 10 s if near-you.js never starts */
 .so-near__title, .so-allhead { font-size: clamp(22px, 3.2vw, 30px); font-weight: 700; letter-spacing: -.02em; line-height: 1.15; color: #1d1d1f; margin: 0 0 16px; }
 .so-allhead { margin-top: 8px; }
 .so-near__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 14px; }

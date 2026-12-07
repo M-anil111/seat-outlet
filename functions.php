@@ -2277,11 +2277,6 @@ const SO_EXPLORE_HUBS = [
     '/upcoming-music-festivals'  => ['festival', 'festivals', '/images/festival-1.webp'],
 ];
 
-/** n placeholder rows for the "near you" section (the same markup js/near-you.js prints while it loads), so the section holds its place from the first paint. */
-function soNearSkeletonRows(int $n): string {
-    return str_repeat('<div class="so-row-skel" aria-hidden="true"><span class="so-evc__sk so-row-skel__date"></span><span class="so-row-skel__txt"><span class="so-evc__sk so-evc__sk--title"></span><span class="so-evc__sk so-evc__sk--line"></span></span></div>', max(0, $n));
-}
-
 /**
  * Category tabs, location and date chips, and the "near you" grid (filled by js/near-you.js from the visitor's own
  * location; it stays hidden until a location is known), then the heading of the full national list below.
@@ -2384,6 +2379,8 @@ function renderExploreBar($basePath, array $opts = []) {
             <div class="list-category-bg so-near__card"><div class="section-artist-content event-row-all so-near__list" data-so-near-grid><?php echo soNearSkeletonRows(8); ?></div></div>
             <button type="button" class="so-near__more" data-so-near-more hidden>See more</button>
         </section>
+        <?php /* If near-you.js never starts (blocked, failed to load), the placeholder rows would stay: near-you.js drops so-near--pending when it starts, and this hides the section after 10 s if the class is still there. */ ?>
+        <script<?php echo soCspNonceAttr(); ?>>setTimeout(function(){var s=document.querySelector('[data-so-near].so-near--pending');if(s)s.hidden=true;},10000);</script>
         <?php echo function_exists('soAdSlot') ? soAdSlot('mid') : ''; ?>
         <h2 class="so-allhead">All <?php echo htmlspecialchars($noun, ENT_QUOTES, 'UTF-8'); ?> in the USA</h2>
     </div>
