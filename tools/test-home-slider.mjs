@@ -45,6 +45,15 @@ for (const [label, viewport, mobile] of [['phone', { width: 412, height: 823 }, 
   check(`${label}: the real cards are in a started slider`, done.init && done.cards === 6 && done.placeholders === 0 && done.loading === false, JSON.stringify(done));
   check(`${label}: Slick started once and never re-initialized`, done.inits === 1 && done.reinits === 0, `init ${done.inits}, reInit ${done.reinits}`);
   check(`${label}: the slider has its arrows`, done.arrows >= 1, String(done.arrows));
+  // An identical request right after the list answered is skipped (the page asks twice at start); a pause later it goes through again.
+  const beforeRepeat = calls;
+  await page.evaluate(() => window.loadLocationCategory('concerts', '', '', ''));
+  await page.waitForTimeout(300);
+  check(`${label}: an identical repeat right after the answer is not fetched again`, calls === beforeRepeat, `${beforeRepeat} -> ${calls}`);
+  await page.waitForTimeout(1700);
+  await page.evaluate(() => window.loadLocationCategory('concerts', '', '', ''));
+  await showsCards(page, '#concerts .custom-slider');
+  check(`${label}: the same list asked for again later is fetched again`, calls === beforeRepeat + 1, `${beforeRepeat} -> ${calls}`);
   check(`${label}: layout shift stays small`, done.cls < 0.05, done.cls.toFixed(4));
   // Another tab starts its own slider from placeholders the same way.
   const pill = await page.$('button.category-pill:not(.active)');
@@ -67,13 +76,31 @@ for (const [label, viewport, mobile] of [['phone', { width: 412, height: 823 }, 
   check(`${label}: no script errors`, errors.length === 0, errors.join(' | '));
   await ctx.close();
 }
+// An empty list is an answer: an identical repeat right after it is skipped too, and it says so.
+{
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await ctx.newPage();
+  let calls = 0;
+  await page.route('**/ajax/get-location-category-events.php*', async (route) => { calls++; await route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => {}); });
+  await page.goto(base + '/', { waitUntil: 'load', timeout: 90000 });
+  await page.waitForFunction(() => /No events found/.test((document.querySelector('#concerts .custom-slider') || {}).textContent || ''), null, { timeout: 20000 }).catch(() => {});
+  const text = await page.evaluate(() => (document.querySelector('#concerts .custom-slider') || {}).textContent || '');
+  check('an empty list says there are no events', /No events found/.test(text), text.trim().slice(0, 60));
+  const before = calls;
+  await page.evaluate(() => window.loadLocationCategory('concerts', '', '', ''));
+  await page.waitForTimeout(300);
+  check('an identical repeat right after an empty answer is not fetched again', calls === before, `${before} -> ${calls}`);
+  await ctx.close();
+}
 // A failed list says so, and Try Again fetches it again and shows the cards (a failure is never skipped as a repeat).
 {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const page = await ctx.newPage();
   let calls = 0;
+  let failing = true;   // every request fails until the test is ready to retry, however many the page makes at start
   await page.route('**/ajax/get-location-category-events.php*', async (route) => {
-    if (calls++ < 2) return route.fulfill({ status: 500, contentType: 'text/plain', body: 'error' }).catch(() => {});
+    calls++;
+    if (failing) return route.fulfill({ status: 500, contentType: 'text/plain', body: 'error' }).catch(() => {});
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(events('concerts')) }).catch(() => {});
   });
   await page.goto(base + '/', { waitUntil: 'load', timeout: 90000 });
@@ -81,6 +108,7 @@ for (const [label, viewport, mobile] of [['phone', { width: 412, height: 823 }, 
   await retry.waitFor({ timeout: 10000 }).catch(() => {});
   check('a failed list offers Try Again', (await retry.count()) === 1);
   if (await retry.count()) {
+    failing = false;
     await retry.click();
     await showsCards(page, '#concerts .custom-slider');
     const after = await page.evaluate(() => { const s = document.querySelector('#concerts .custom-slider'); return { init: s.classList.contains('slick-initialized'), cards: s.querySelectorAll('.slick-slide .so-evc:not(.so-evc--skeleton)').length }; });

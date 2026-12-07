@@ -112,7 +112,7 @@ function soEsc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, functi
             $slider.slick('unslick');
           }
           container.innerHTML = '<p class="text-center">No events found</p>';
-          return;
+          return true;   // an empty list is an answer too: an identical repeat right after it is skipped like any other
         }
   
         // One Slick start on the real cards (it was: start on placeholders, remove them, add the cards, set the position: three measuring passes).
@@ -142,6 +142,7 @@ function soEsc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, functi
             window.loadLocationCategory(tabId, type, loc1, loc2);
           });
         }
+        return false;   // a failed list is never recorded as answered, so it is never skipped
       }
 
     }
