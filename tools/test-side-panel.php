@@ -21,23 +21,20 @@ $ev = fn(int $id, string $name, string $date, string $price = '$40') => [
 ];
 
 // Next up: the soonest date that has not passed.
-$events = [$ev(1, 'Later Show', '2026-07-20 20:00:00'), $ev(2, 'Past Show', '2026-06-01 20:00:00'), $ev(3, 'Soon Show', '2026-06-12 20:00:00'), $ev(4, 'Today Show', '2026-06-10 19:00:00', '$25')];
+$events = [$ev(1, 'Later Show', '2026-07-20 20:00:00'), $ev(2, 'Past Show', '2026-06-01 20:00:00'), $ev(3, 'Soon Show', '2026-06-12 20:00:00'), $ev(4, 'Opening Show', '2026-06-10 19:00:00', '$25')];
 $n = soSideNextEvent($events, $now);
 spCheck('next is today\'s event, a past date is skipped', $n !== null && (int) $n['event']['id'] === 4 && $n['days'] === 0);
 spCheck('no dated events gives null', soSideNextEvent([], $now) === null && soSideNextEvent([['text' => ['name' => 'x']]], $now) === null);
 spCheck('only past events gives null', soSideNextEvent([$ev(9, 'Old', '2026-05-01 20:00:00')], $now) === null);
 
-// Urgency wording is only the date's distance.
-spCheck('today', soSideSoonText(0, $now) === 'Today' && soSideCtaText(0, $now) === 'Get tickets for today');
-spCheck('tomorrow', soSideSoonText(1, $now) === 'Tomorrow' && soSideCtaText(1, $now) === 'Get tickets for tomorrow');
-spCheck('in days', soSideSoonText(5, $now) === 'In 5 days');
-spCheck('far away shows the date', soSideSoonText(60, strtotime('2026-08-09')) === 'Sun, Aug 9');
+// Pages are cached, so the server writes absolute dates and the browser says how soon (data-so-when-date).
 $html = soSideNextUpHtml($events, $now);
-spCheck('next up card says today and the price', strpos($html, 'so-next--now') !== false && strpos($html, 'Soonest on this page &middot; Today') !== false && strpos($html, 'Tickets from $25') !== false);
+$todayIso = date('Y-m-d', $now);
+spCheck('next up card carries the date for the browser and the absolute text', strpos($html, 'data-so-when-date="2026-06-10"') !== false && strpos($html, '<span data-so-when-text>Wed, Jun 10</span>') !== false && strpos($html, 'Tickets from $25') !== false);
+spCheck('the server writes no relative words', !preg_match('/Tomorrow|In \d+ days|Today|for today|for tomorrow/', $html) && strpos($html, 'Get tickets for Jun 10') !== false);
 spCheck('next up links to the event', strpos($html, 'href="/event/') !== false);
 spCheck('next up invents no scarcity', !preg_match('/selling fast|only \d+|left|almost gone|hurry/i', $html));
-spCheck('week tone', strpos(soSideNextUpHtml([$ev(3, 'Soon Show', '2026-06-12 20:00:00')], $now), 'so-next--week') !== false);
-spCheck('later tone', strpos(soSideNextUpHtml([$ev(1, 'Later Show', '2026-07-20 20:00:00')], $now), 'so-next--later') !== false);
+spCheck('the card starts neutral; the browser sets the tone', strpos($html, 'so-next--later') !== false);
 spCheck('names are escaped', strpos(soSideNextUpHtml([$ev(7, '<b>x</b>', '2026-06-12 20:00:00')], $now), '<b>x</b>') === false && strpos(soSideNextUpHtml([$ev(7, '<b>x</b>', '2026-06-12 20:00:00')], $now), '&lt;b&gt;x&lt;/b&gt;') !== false);
 spCheck('no price, no price line', strpos(soSideNextUpHtml([['id' => 8, 'text' => ['name' => 'NoPrice'], 'date' => ['date' => '2026-06-12 20:00:00']]], $now), 'so-next__price') === false);
 
@@ -75,6 +72,7 @@ spCheck('empty page prints nothing', soSidePanel([]) === '');
 $src = fn(string $f) => (string) file_get_contents($root . '/' . $f);
 foreach (['inc/listing.php', 'inc/entity-listing.php', 'performer.php'] as $f) { spCheck("$f prints the panel", strpos($src($f), 'soSidePanel(') !== false); }
 spCheck('artist-location and category-location pages print the panel', substr_count($src('functions.php'), 'soSidePanel(') === 2);
+spCheck('the script says how soon from the date', strpos($src('js/events-listing.min.js'), 'data-so-when-date') !== false);
 spCheck('the script wires the find box', strpos($src('js/events-listing.js'), '[data-so-find]') !== false && strpos($src('js/events-listing.min.js'), 'so-find-hide') !== false);
 spCheck('the stylesheet hides found-out rows over the grid rule', strpos($src('css/style.css'), '.performer-event-item.so-find-hide') !== false);
 

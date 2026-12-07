@@ -117,6 +117,11 @@ $soFaqs[] = ['question' => "Are $artistName tickets on Seat Outlet legit?", 'ans
 $faqs = array_merge($soFaqs, array_map(function ($q) use ($artistName) {
     return ['question' => str_replace('[artist_name]', $artistName, (string) $q['question']), 'answer' => str_replace('[artist_name]', $artistName, (string) $q['answer'])];
 }, is_array($faqs) ? $faqs : []));
+// Up to ten questions: the ones above, then the ones the dates listed answer (venues, cities, how far the dates run, delivery, cancellation).
+$faqs = array_map(fn($qa) => ['question' => $qa[0], 'answer' => $qa[1]], soPageFaqMerge(
+    array_map(fn($f) => [$f['question'], $f['answer']], $faqs),
+    $total_count > 0 ? soPageFaqs(['name' => $artistName, 'events' => $events, 'kind' => 'artist', 'noun' => $soNoun[0]]) : [],
+    10));
 $soEntityFacts = soEntityFacts($artistName, 'performer');   // Wikidata / Wikipedia / official site, [] until the background lookup has run
 $pageJsonLdNodes = buildPerformerPageJsonLd($artistName, (int) $id, $events, $breadcrumbs, $pageOgImage ?? '', $soCatPath, $soEntityFacts['sameAs'] ?? []);
 $pageMainEntity  = HOME_URL . '/artist/' . soSlug('performer', $artistName, (int) $id) . '#performer';
@@ -233,6 +238,8 @@ soPageHero([
 							<div id="location-no-results" class="text-center no-location"></div>
 						</div>
 						<?php if (!empty($events)) { ?>
+							<p class="so-ent-intro">Seat Outlet lists <?php echo htmlspecialchars(soCountWord((int) $total_count, 'upcoming ' . rtrim($soNoun[0], 's')), ENT_QUOTES, 'UTF-8'); ?> for <?php echo htmlspecialchars($artistName, ENT_QUOTES, 'UTF-8'); ?>. Compare seats and prices for each date before you buy. <?php echo htmlspecialchars(soPageFactsSentence($events, 'for ' . $artistName), ENT_QUOTES, 'UTF-8'); ?></p>
+							<?php echo soUrgencyStripHtml($events, true); ?>
 							<?php if (!$weekendGroups) { soRenderDateStrip(['mode' => 'events', 'noun' => $performer['text']['name'] ?? 'this artist']); } ?>
 							<?php if ($weekendGroups) { ?>
 								<div class="so-weekends" data-so-weekends role="group" aria-label="Choose a weekend">

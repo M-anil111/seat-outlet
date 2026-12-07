@@ -464,6 +464,7 @@ function soRenderListingPage(array $o): void {
 			<div class="row mt-3 gap-5 gap-md-2 gap-lg-4 gap-xl-5 gap-xxl-5">
 				<div class="col-sm-12 col-md-8 left-bar">
 					<?php renderListingFilters($o['basePath'], $o['when'], $o['sort'], $total, $o['defaultSort'], $o['explore'] + ['max' => (int) $o['max'], 'dateStripNoun' => strtolower($title)]); ?>
+					<?php echo soUrgencyStripHtml($o['body']['events'] ?? [], true); ?>
 					<div class="list-category-bg <?php echo soListingH($o['bodyPad']); ?>">
 						<?php soRenderListingBody($o['body'] + ['total' => $total]); ?>
 					</div>

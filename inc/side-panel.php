@@ -4,7 +4,7 @@ if (PHP_SAPI !== 'cli' && isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVE
 /**
  * The right-hand column of listing, category, venue and city pages: tools for the list beside it, above the guarantee card and the ads.
  *
- *   Next up       the soonest date on the page, how soon it is in plain words, its lowest listed price and a button to it. Only facts the
+ *   Next up       the soonest date on the page, how soon it is in plain words (said by the browser: pages are cached), its lowest listed price and a button to it. Only facts the
  *                 list holds are stated: no "selling fast", no counts of tickets left.
  *   Quick filters one-tap links for dates, price and sort, built on the page's own filter parameters (when, max, sort), so they reuse the
  *                 server-side filtering and the address stays shareable. The active ones are marked and a link clears them.
@@ -29,21 +29,6 @@ function soSideNextEvent(array $events, ?int $now = null): ?array {
     return $best;
 }
 
-/** How soon, in plain words: "Today", "Tomorrow", "In 5 days", or the date when it is more than a month away. */
-function soSideSoonText(int $days, int $ts): string {
-    if ($days <= 0) return 'Today';
-    if ($days === 1) return 'Tomorrow';
-    if ($days <= 30) return 'In ' . $days . ' days';
-    return date('D, M j', $ts);
-}
-
-/** The label of the button: the date it is for. */
-function soSideCtaText(int $days, int $ts): string {
-    if ($days <= 0) return 'Get tickets for today';
-    if ($days === 1) return 'Get tickets for tomorrow';
-    return 'Get tickets for ' . date('M j', $ts);
-}
-
 /** "Next up" card with the urgency of the soonest date. '' when the page has no dated event. */
 function soSideNextUpHtml(array $events, ?int $now = null): string {
     $n = soSideNextEvent($events, $now);
@@ -56,13 +41,13 @@ function soSideNextUpHtml(array $events, ?int $now = null): string {
     $place = trim((string) ($e['city']['text']['name'] ?? '') . ', ' . (string) ($e['stateProvince']['text']['abbr'] ?? ''), ', ');
     $meta = array_filter([date('D, M j', $n['ts']), $venue, $place]);
     $from = function_exists('eventFromPrice') ? (string) eventFromPrice($e) : '';
-    $tone = $n['days'] <= 1 ? 'now' : ($n['days'] <= 7 ? 'week' : 'later');
-    $out = '<div class="so-side-card so-next so-next--' . $tone . '" data-so-next>'
-        . '<p class="so-next__kicker"><span class="so-next__dot" aria-hidden="true"></span>Soonest on this page &middot; ' . $h(soSideSoonText($n['days'], $n['ts'])) . '</p>'
+    // Pages are cached, so the server writes the absolute date; js/events-listing.js says Today, Tomorrow or In N days from data-so-when-date.
+    $out = '<div class="so-side-card so-next so-next--later" data-so-next data-so-when-date="' . $h(date('Y-m-d', $n['ts'])) . '">'
+        . '<p class="so-next__kicker"><span class="so-next__dot" aria-hidden="true"></span>Soonest on this page &middot; <span data-so-when-text>' . $h(date('D, M j', $n['ts'])) . '</span></p>'
         . '<h2 class="so-side-card__title so-next__name">' . $h($name) . '</h2>'
         . '<p class="so-next__meta">' . $h(implode(' · ', $meta)) . '</p>'
         . ($from !== '' ? '<p class="so-next__price">Tickets ' . $h(preg_match('/^from\b/i', $from) ? lcfirst($from) : 'from ' . $from) . '</p>' : '')
-        . '<a class="btn btn-primary so-next__cta" href="/event/' . $h(soEventSlug($e)) . '">' . $h(soSideCtaText($n['days'], $n['ts'])) . '</a>'
+        . '<a class="btn btn-primary so-next__cta" data-so-cta href="/event/' . $h(soEventSlug($e)) . '">Get tickets for ' . $h(date('M j', $n['ts'])) . '</a>'
         . '</div>';
     return $out;
 }
