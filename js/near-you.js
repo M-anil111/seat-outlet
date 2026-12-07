@@ -134,7 +134,7 @@
   function showFailure() {
     near.hidden = false; more.hidden = true;
     if (notice) notice.hidden = true;
-    grid.innerHTML = '<div class="so-near__empty" role="alert"><p>Could not load events near you right now.</p><button type="button" class="so-near__any" data-so-retry>Try again</button></div>';
+    grid.innerHTML = '<div class="so-near__empty" role="alert"><p>Could not load ' + esc(subject) + ' near you right now.</p><button type="button" class="so-near__any" data-so-retry>Try again</button></div>';
   }
 
   function load(page) {

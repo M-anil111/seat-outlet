@@ -84,6 +84,7 @@ faCheck('artist answers have their own cache key', strpos($ajax, "'nearartists_'
 faCheck('events carry the performer id and the numeric price', strpos($ajax, "'performerId' =>") !== false && strpos($ajax, "'priceValue' =>") !== false, true);
 $js = (string) file_get_contents($root . '/js/near-you.js');
 faCheck('the script asks for the artists view', strpos($js, "(artists ? '&view=artists' : '')") !== false, true);
+faCheck('the failure message names what the block lists', strpos($js, "Could not load ' + esc(subject) + ' near you right now.") !== false, true);
 faCheck('the script words one show as 1 show', strpos($js, "a.shows === 1 ? ' show' : ' shows'") !== false, true);
 faCheck('the script prints artist cards', strpos($js, 'function artistCard(') !== false && strpos($js, 'data.artists') !== false, true);
 if ($fail) { echo "$fail check(s) failed\n"; exit(1); }
