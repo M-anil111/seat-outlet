@@ -58,7 +58,7 @@ function soSideNextUpHtml(array $events, ?int $now = null): string {
     $from = function_exists('eventFromPrice') ? (string) eventFromPrice($e) : '';
     $tone = $n['days'] <= 1 ? 'now' : ($n['days'] <= 7 ? 'week' : 'later');
     $out = '<div class="so-side-card so-next so-next--' . $tone . '" data-so-next>'
-        . '<p class="so-next__kicker"><span class="so-next__dot" aria-hidden="true"></span>Next up &middot; ' . $h(soSideSoonText($n['days'], $n['ts'])) . '</p>'
+        . '<p class="so-next__kicker"><span class="so-next__dot" aria-hidden="true"></span>Soonest on this page &middot; ' . $h(soSideSoonText($n['days'], $n['ts'])) . '</p>'
         . '<h2 class="so-side-card__title so-next__name">' . $h($name) . '</h2>'
         . '<p class="so-next__meta">' . $h(implode(' · ', $meta)) . '</p>'
         . ($from !== '' ? '<p class="so-next__price">Tickets ' . $h(preg_match('/^from\b/i', $from) ? lcfirst($from) : 'from ' . $from) . '</p>' : '')
@@ -75,7 +75,7 @@ function soSideFilterUrl(string $basePath, array $q, string $defaultSort): strin
 }
 
 /** One-tap date, price and sort links. $when, $sort and $max are the page's current values. */
-function soSideQuickFiltersHtml(string $basePath, string $when, string $sort, int $max, string $defaultSort): string {
+function soSideQuickFiltersHtml(string $basePath, string $when, string $sort, int $max, string $defaultSort, bool $price = true): string {
     $h = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
     $cur = ['when' => $when, 'sort' => $sort, 'max' => $max];
     $chip = function (string $key, $value, string $label) use ($basePath, $cur, $defaultSort, $h) {
@@ -83,12 +83,19 @@ function soSideQuickFiltersHtml(string $basePath, string $when, string $sort, in
         $next = $cur; $next[$key] = $on ? ($key === 'sort' ? $defaultSort : '') : $value;   // a second tap on an active chip clears it
         return '<a class="so-qf__chip' . ($on ? ' is-on' : '') . '" href="' . $h(soSideFilterUrl($basePath, $next, $defaultSort)) . '"' . ($on ? ' aria-current="true"' : '') . '>' . $h($label) . '</a>';
     };
-    $groups = [
-        'When' => array_map(fn($k) => $chip('when', $k, LISTING_WHEN[$k]), array_keys(LISTING_WHEN)),
-        'Price' => array_map(fn($k) => $chip('max', $k, LISTING_PRICE[$k]), array_slice(array_keys(LISTING_PRICE), 1, 2, true)),
-        'Sort' => array_map(fn($k) => $chip('sort', $k, LISTING_SORT[$k]), array_keys(LISTING_SORT)),
-    ];
-    $active = ($when !== '' ? 1 : 0) + ($max > 0 ? 1 : 0) + ($sort !== $defaultSort ? 1 : 0);
+    // A value the page is filtered by but the chips do not offer (a picked date, a $25 or $200 cap) gets its own marked chip, so the active state is always visible.
+    $whenKeys = array_keys(LISTING_WHEN);
+    $whenLabels = LISTING_WHEN;
+    if ($when !== '' && !isset(LISTING_WHEN[$when])) {
+        $whenKeys[] = $when;
+        $whenLabels[$when] = function_exists('soWhenLabel') ? (string) soWhenLabel($when) : $when;
+    }
+    $priceKeys = array_slice(array_keys(LISTING_PRICE), 1, 2, true);
+    if ($max > 0 && isset(LISTING_PRICE[$max]) && !in_array($max, $priceKeys, true)) $priceKeys[] = $max;
+    $groups = ['When' => array_map(fn($k) => $chip('when', $k, $whenLabels[$k]), $whenKeys)];
+    if ($price) $groups['Price'] = array_map(fn($k) => $chip('max', $k, LISTING_PRICE[$k]), $priceKeys);
+    $groups['Sort'] = array_map(fn($k) => $chip('sort', $k, LISTING_SORT[$k]), array_keys(LISTING_SORT));
+    $active = ($when !== '' ? 1 : 0) + ($price && $max > 0 ? 1 : 0) + ($sort !== $defaultSort ? 1 : 0);
     $out = '<div class="so-side-card so-qf" data-so-qf><h2 class="so-side-card__title">Quick filters</h2>';
     foreach ($groups as $label => $chips) {
         $out .= '<p class="so-qf__label">' . $h($label) . '</p><div class="so-qf__row">' . implode('', $chips) . '</div>';
@@ -110,13 +117,14 @@ function soSideFindHtml(string $placeholder = 'Search dates, venues or cities'):
 
 /**
  * The whole panel. $c: events (records), basePath, when, sort, max, defaultSort, filters (bool: the page filters on the server, so show the quick
- * filters), next (bool, default true: show "Next up"), find (bool, default true).
+ * filters), price (bool, default true: the price chips; false where the page takes no price cap), next (bool, default true: show the
+ * next-date card), find (bool, default true).
  */
 function soSidePanel(array $c): string {
-    $c += ['events' => [], 'basePath' => '', 'when' => '', 'sort' => 'popular', 'max' => 0, 'defaultSort' => 'popular', 'filters' => false, 'next' => true, 'find' => true];
+    $c += ['events' => [], 'basePath' => '', 'when' => '', 'sort' => 'popular', 'max' => 0, 'defaultSort' => 'popular', 'filters' => false, 'price' => true, 'next' => true, 'find' => true];
     $out = '';
     if ($c['next']) $out .= soSideNextUpHtml($c['events']);
-    if ($c['filters'] && $c['basePath'] !== '') $out .= soSideQuickFiltersHtml($c['basePath'], (string) $c['when'], (string) $c['sort'], (int) $c['max'], (string) $c['defaultSort']);
+    if ($c['filters'] && $c['basePath'] !== '') $out .= soSideQuickFiltersHtml($c['basePath'], (string) $c['when'], (string) $c['sort'], (int) $c['max'], (string) $c['defaultSort'], (bool) $c['price']);
     if ($c['find'] && count($c['events']) > 3) $out .= soSideFindHtml();
     return $out;
 }

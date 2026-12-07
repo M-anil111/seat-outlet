@@ -6215,7 +6215,7 @@ function renderCategoryLocationPage(string $categoryKey, string $categoryLabel, 
                         <?php renderLocationCategoryLinks($dimension, $locationValue, $locationLabel, $urlPrefix); ?>
                     <div id="secondary" class="sidebar col-sm-12 col-md-4">
                         <div class="sticky-top sidebar-inner">
-                            <?php echo soSidePanel(['events' => $events ?? [], 'next' => false]); ?>
+                            <?php echo soSidePanel(['events' => $events ?? []]); ?>
                             <div class="guarantee-card d-flex align-items-center justify-content-between" data-bs-toggle="modal" data-bs-target="#staticBackdrop">
                                 <div class="guarantee">
                                     <strong>Shop Tickets Worry Free</strong><br>

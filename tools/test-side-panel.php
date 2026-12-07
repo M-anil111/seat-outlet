@@ -33,12 +33,12 @@ spCheck('tomorrow', soSideSoonText(1, $now) === 'Tomorrow' && soSideCtaText(1, $
 spCheck('in days', soSideSoonText(5, $now) === 'In 5 days');
 spCheck('far away shows the date', soSideSoonText(60, strtotime('2026-08-09')) === 'Sun, Aug 9');
 $html = soSideNextUpHtml($events, $now);
-spCheck('next up card says today and the price', strpos($html, 'so-next--now') !== false && strpos($html, 'Next up &middot; Today') !== false && strpos($html, 'Tickets from $25') !== false);
+spCheck('next up card says today and the price', strpos($html, 'so-next--now') !== false && strpos($html, 'Soonest on this page &middot; Today') !== false && strpos($html, 'Tickets from $25') !== false);
 spCheck('next up links to the event', strpos($html, 'href="/event/') !== false);
 spCheck('next up invents no scarcity', !preg_match('/selling fast|only \d+|left|almost gone|hurry/i', $html));
 spCheck('week tone', strpos(soSideNextUpHtml([$ev(3, 'Soon Show', '2026-06-12 20:00:00')], $now), 'so-next--week') !== false);
 spCheck('later tone', strpos(soSideNextUpHtml([$ev(1, 'Later Show', '2026-07-20 20:00:00')], $now), 'so-next--later') !== false);
-spCheck('names are escaped', strpos(soSideNextUpHtml([$ev(7, '<b>x</b>', '2026-06-12 20:00:00')], $now), '<b>x</b>') === false);
+spCheck('names are escaped', strpos(soSideNextUpHtml([$ev(7, '<b>x</b>', '2026-06-12 20:00:00')], $now), '<b>x</b>') === false && strpos(soSideNextUpHtml([$ev(7, '<b>x</b>', '2026-06-12 20:00:00')], $now), '&lt;b&gt;x&lt;/b&gt;') !== false);
 spCheck('no price, no price line', strpos(soSideNextUpHtml([['id' => 8, 'text' => ['name' => 'NoPrice'], 'date' => ['date' => '2026-06-12 20:00:00']]], $now), 'so-next__price') === false);
 
 // Quick filters reuse the page's own parameters.
@@ -51,6 +51,11 @@ $qf = soSideQuickFiltersHtml('/jazz', 'week', 'price', 50, 'popular');
 spCheck('active chips are marked', substr_count($qf, 'is-on') === 3 && substr_count($qf, 'aria-current="true"') === 3);
 spCheck('a second tap on an active date clears it, keeping the rest', strpos($qf, 'href="/jazz?sort=price&amp;max=50"') !== false);
 spCheck('clear link is there when something is set', strpos($qf, 'so-qf__clear') !== false);
+
+// A picked date and an odd price cap get their own marked chip; entity pages can leave the price chips out.
+$qf = soSideQuickFiltersHtml('/jazz', '2026-08-09', 'popular', 25, 'popular');
+spCheck('a picked date and a $25 cap are shown as active chips', preg_match('/is-on[^>]*>[^<]*Aug 9/', $qf) === 1 && preg_match('/is-on[^>]*>Under \$25/', $qf) === 1);
+spCheck('price chips can be left out', strpos(soSideQuickFiltersHtml('/venue/x', '', 'popular', 0, 'popular', false), 'max=') === false && strpos(soSideQuickFiltersHtml('/venue/x', '', 'popular', 0, 'popular'), 'max=50') !== false);
 
 // Quick find.
 $find = soSideFindHtml();
@@ -69,7 +74,7 @@ spCheck('empty page prints nothing', soSidePanel([]) === '');
 // Wiring.
 $src = fn(string $f) => (string) file_get_contents($root . '/' . $f);
 foreach (['inc/listing.php', 'inc/entity-listing.php', 'performer.php'] as $f) { spCheck("$f prints the panel", strpos($src($f), 'soSidePanel(') !== false); }
-spCheck('artist-location pages print the panel in both sidebars', substr_count($src('functions.php'), 'soSidePanel(') === 2);
+spCheck('artist-location and category-location pages print the panel', substr_count($src('functions.php'), 'soSidePanel(') === 2);
 spCheck('the script wires the find box', strpos($src('js/events-listing.js'), '[data-so-find]') !== false && strpos($src('js/events-listing.min.js'), 'so-find-hide') !== false);
 spCheck('the stylesheet hides found-out rows over the grid rule', strpos($src('css/style.css'), '.performer-event-item.so-find-hide') !== false);
 

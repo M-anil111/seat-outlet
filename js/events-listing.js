@@ -900,20 +900,28 @@ document.addEventListener('click', function (e) {
   if (!box || !list) return;
   function rows() { return Array.prototype.slice.call(list.querySelectorAll('.performer-event-item')); }
   function words(s) { return String(s || '').toLowerCase().split(/\s+/).filter(Boolean); }
+  function weight(row) { return parseInt(row.getAttribute('data-so-count') || '1', 10) || 1; }
+  function textOf(row) {
+    // Only what the visitor reads about the event: not screen-reader labels or the button text ("tickets" would match every row).
+    var copy = row.cloneNode(true);
+    copy.querySelectorAll('.visually-hidden, button, .btn').forEach(function (el) { el.remove(); });
+    return (copy.textContent || '').toLowerCase();
+  }
   function apply() {
-    var q = words(box.value), all = rows(), shown = 0;
+    var q = words(box.value), all = rows(), shown = 0, total = 0;
     all.forEach(function (row) {
-      var text = (row.textContent || '').toLowerCase();
-      var ok = q.every(function (w) { return text.indexOf(w) !== -1; });
+      var ok = q.every(function (w) { return textOf(row).indexOf(w) !== -1; });
       row.classList.toggle('so-find-hide', !ok);
-      if (ok) shown++;
+      total += weight(row);
+      // A match behind the "Show all" cap is not on screen yet: count only rows that are rendered.
+      if (ok && row.offsetParent !== null) shown += weight(row);
     });
     if (!hint) return;
     hint.textContent = '';
     if (!q.length) return;
     var more = document.getElementById('loadMoreBtn');
     var moreOnServer = more && !more.classList.contains('d-none');
-    hint.appendChild(document.createTextNode(shown === 0 ? 'No dates on this page match. ' : 'Showing ' + shown + ' of ' + all.length + ' dates on this page. '));
+    hint.appendChild(document.createTextNode(shown === 0 ? 'No dates on this page match. ' : 'Showing ' + shown + ' of ' + total + ' dates on this page. '));
     if (shown === 0 || moreOnServer) {
       var a = document.createElement('a');
       a.href = '/search?keywordHeader=' + encodeURIComponent(box.value.trim());
