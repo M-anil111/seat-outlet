@@ -2277,6 +2277,11 @@ const SO_EXPLORE_HUBS = [
     '/upcoming-music-festivals'  => ['festival', 'festivals', '/images/festival-1.webp'],
 ];
 
+/** n placeholder rows for the "near you" section (the same markup js/near-you.js prints while it loads), so the section holds its place from the first paint. */
+function soNearSkeletonRows(int $n): string {
+    return str_repeat('<div class="so-row-skel" aria-hidden="true"><span class="so-evc__sk so-row-skel__date"></span><span class="so-row-skel__txt"><span class="so-evc__sk so-evc__sk--title"></span><span class="so-evc__sk so-evc__sk--line"></span></span></div>', max(0, $n));
+}
+
 /**
  * Category tabs, location and date chips, and the "near you" grid (filled by js/near-you.js from the visitor's own
  * location; it stays hidden until a location is known), then the heading of the full national list below.
@@ -2372,9 +2377,11 @@ function renderExploreBar($basePath, array $opts = []) {
             ?>
         </div>
         <?php if (!empty($opts['dateStrip']) && is_array($opts['dateStrip'])) soRenderDateStrip($opts['dateStrip']); ?>
-        <section class="so-near" data-so-near hidden aria-live="polite">
+        <?php /* Printed open with eight placeholder rows (not hidden): near-you.js fills it for every visitor (their area, else the nationwide list), and a section that
+                  appeared later pushed the ad slot and the list below it down the screen (layout shift 0.12 on category pages, 5 Dec 2026). Without scripting the CSS keeps it hidden. */ ?>
+        <section class="so-near so-near--pending" data-so-near aria-live="polite">
             <h2 class="so-near__title" data-so-near-title>Explore <?php echo htmlspecialchars($noun, ENT_QUOTES, 'UTF-8'); ?> near you</h2>
-            <div class="list-category-bg so-near__card"><div class="section-artist-content event-row-all so-near__list" data-so-near-grid></div></div>
+            <div class="list-category-bg so-near__card"><div class="section-artist-content event-row-all so-near__list" data-so-near-grid><?php echo soNearSkeletonRows(8); ?></div></div>
             <button type="button" class="so-near__more" data-so-near-more hidden>See more</button>
         </section>
         <?php echo function_exists('soAdSlot') ? soAdSlot('mid') : ''; ?>

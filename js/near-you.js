@@ -118,7 +118,7 @@
     if ((!state.lat || !state.lng) && !state.anywhere) { near.hidden = true; return; }
     var my = ++state.token;
     state.page = page;
-    if (page === 1) { grid.innerHTML = skeleton(4); near.hidden = false; more.hidden = true; state.nw = false; grid.classList.remove('is-expanded'); }
+    if (page === 1) { if (!grid.querySelector('.so-row-skel')) grid.innerHTML = skeleton(8); near.hidden = false; more.hidden = true; state.nw = false; grid.classList.remove('is-expanded'); }
     more.disabled = true;
     if (page > 1) { more.textContent = 'Loading...'; more.setAttribute('aria-busy', 'true'); }
     var qs = 'kind=near&cat=' + encodeURIComponent(cat) + (catId !== '0' ? '&catid=' + encodeURIComponent(catId) : '') + '&when=' + encodeURIComponent(state.when) + '&sort=' + encodeURIComponent(state.sort) + '&radius=' + encodeURIComponent(state.radius) + '&max=' + encodeURIComponent(state.max) + (state.nw ? '&nw=1' : '') + '&page=' + page +
