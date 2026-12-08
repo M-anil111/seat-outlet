@@ -6,8 +6,7 @@
  * No network, no database. Run: php tools/test-event-when.php
  */
 require_once __DIR__ . '/../inc/cli-guard.php';
-foreach (['CONSUMER_KEY', 'CONSUMER_SECRET', 'GAPI_KEY', 'AWS_ACCESS_KEY', 'AWS_SECRET_KEY', 'RECAPTCHA_SECRET_KEY'] as $k) { if ((string) getenv($k) === '') putenv($k . '=test-placeholder'); }
-require_once __DIR__ . '/../functions.php';
+require_once __DIR__ . '/../inc/page-content.php';   // soEventWhen() has no dependencies: no bootstrap, no database
 
 $fail = 0;
 function ewCheck(string $what, bool $ok): void {
@@ -46,7 +45,8 @@ restore_error_handler();
 foreach (['ajax/get-location-category-events.php', 'cron/home-events.php'] as $f) {
     $src = (string) file_get_contents($root . '/' . $f);
     ewCheck("$f uses soEventWhen", strpos($src, 'soEventWhen(') !== false);
-    ewCheck("$f does not read [date][text][time] or [date][date] bare", !preg_match('/\$event\[\'date\'\]\[\'(text|date)\'\](\[\'time\'\])?\s*;/', $src));
+    // Any read of the date's parts that is not followed by ?? (the possessive time group keeps ['text']['time'] ?? from matching).
+    ewCheck("$f reads [date][text][time] and [date][date] only with a fallback", !preg_match('/\$event\[\'date\'\]\[\'(?:text|date)\'\](?:\[\'time\'\])?+(?!\s*\?\?)/', $src));
 }
 $perf = (string) file_get_contents($root . '/performer.php');
 ewCheck("performer.php's row loop reads the event date with a fallback", strpos($perf, "\$eventDateRaw = (string) (\$event['date']['date'] ?? '');") !== false);

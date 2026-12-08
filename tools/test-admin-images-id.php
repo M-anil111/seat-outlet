@@ -7,7 +7,10 @@
 $src = (string) file_get_contents(dirname(__DIR__) . '/admin/images.php');
 $fail = 0;
 function aiCheck(string $what, bool $ok): void { global $fail; if (!$ok) { echo "FAIL $what\n"; $fail++; } }
-aiCheck('the page reads the key with a fallback for either spelling', substr_count($src, "(\$row['ID'] ?? \$row['id'] ?? 0)") === 2);
-aiCheck('no bare read of the key remains', substr_count($src, "\$row['ID']") === 2 && substr_count($src, "\$row['ID'] ??") === 2);
+// Every read of the key (either quote style) is followed by a fallback to the other spelling, and there is at least one.
+$reads = preg_match_all('/\$row\[([\'"])ID\1\]/', $src);
+$withFallback = preg_match_all('/\$row\[([\'"])ID\1\]\s*\?\?\s*\$row\[([\'"])id\2\]/', $src);
+aiCheck('the page reads the row key at least twice (the link and the form)', $reads >= 2);
+aiCheck('every read of the key falls back to the other spelling', $reads === $withFallback);
 if ($fail) { echo "$fail check(s) failed\n"; exit(1); }
 echo "OK admin images id\n";

@@ -450,6 +450,9 @@ jobs:
       - name: The home venues block loads when it is near the screen, once (not at page load)
         run: node tools/test-home-venues.mjs http://127.0.0.1:8161
 
+      - name: A date strip below the first screen does not scroll the page on load (it moves sideways only)
+        run: node tools/test-no-autoscroll.mjs http://127.0.0.1:8161
+
       - name: Stylesheet parts apply together (no partial states while they arrive)
         run: node tools/test-css-atomic.mjs http://127.0.0.1:8161
 

@@ -21,8 +21,11 @@ $body = $pos !== false ? substr($src, $pos, 700) : '';
 $body = preg_replace('/\n  (?=\S).*/s', '', $body) ?? $body;   // up to the end of the function (the next line indented by two spaces)
 nasCheck('reveal() does not use scrollIntoView (it scrolls the page, not only the strip)', strpos($body, 'scrollIntoView') === false);
 nasCheck('reveal() moves the strip sideways (scrollLeft)', strpos($body, 'scrollLeft') !== false);
-nasCheck('nothing on load scrolls the page to the date strip', !preg_match('/\.so-date--on[^;\n]*scrollIntoView/', $src));
-nasCheck('the built bundle has the same fix', strpos($min, 'scrollLeft') !== false && !preg_match('/so-date--on[^;]*scrollIntoView/', $min));
+// No scrollIntoView call anywhere in this script (outside // and /* */ comments): none of its code should move the page by itself.
+$code = preg_replace('#/\*.*?\*/#s', '', $src) ?? $src;
+$code = preg_replace('#(^|[^:\'"])//[^\n]*#', '$1', $code) ?? $code;
+nasCheck('js/events-listing.js calls scrollIntoView nowhere', strpos($code, 'scrollIntoView') === false);
+nasCheck('the built bundle has the same fix (no scrollIntoView, the strip moves by scrollLeft)', strpos($min, 'scrollLeft') !== false && strpos($min, 'scrollIntoView') === false);
 
 if ($fail) { echo "$fail check(s) failed\n"; exit(1); }
 echo "OK no autoscroll\n";

@@ -22,7 +22,7 @@ for (const [label, viewport, mobile] of [['phone', { width: 412, height: 823 }, 
   await page.goto(base + '/', { waitUntil: 'load', timeout: 90000 });
   await page.waitForTimeout(2500);   // the place lookup and every start-up call have run by now
   const top = await page.evaluate(() => { const s = document.querySelector('.venue-section'); return Math.round(s.getBoundingClientRect().top + scrollY) - innerHeight; });
-  check(`${label}: the venues block starts well below the first screen (${top} px past it)`, top > 1200, String(top));
+  check(`${label}: the venues block starts outside the observer's 600 px trigger zone (${top} px past the first screen)`, top > 600, String(top));
   check(`${label}: the venues are not fetched at page load`, calls === 0, `${calls} request(s)`);
   const sliderIdle = await page.evaluate(() => !document.querySelector('.venue-slider').classList.contains('slick-initialized'));
   check(`${label}: no slider is started on the venues before they are near`, sliderIdle);
@@ -31,6 +31,11 @@ for (const [label, viewport, mobile] of [['phone', { width: 412, height: 823 }, 
   const shown = await page.evaluate(() => { const s = document.querySelector('.venue-slider'); return { init: s.classList.contains('slick-initialized'), cards: s.querySelectorAll('.slick-slide .so-vc').length, title: (document.querySelector('.venue-section h2') || {}).textContent }; });
   check(`${label}: scrolling to the block loads its venues into a started slider`, shown.init && shown.cards === 6, JSON.stringify(shown));
   check(`${label}: the block is fetched exactly once`, calls === 1, `${calls} request(s)`);
+  // The same place asked for again later (main.js asks again after its address lookup, up to about 4 seconds on) is not fetched again: no clock decides it.
+  await page.waitForTimeout(1800);
+  await page.evaluate(() => window.loadNearbyVenues());
+  await page.waitForTimeout(400);
+  check(`${label}: the same place asked for again after a pause is not fetched again`, calls === 1, `${calls} request(s)`);
   // Once it has loaded, asking again (a new place) loads at once.
   await page.evaluate(() => { document.cookie = 'so_lat=30.27; path=/'; document.cookie = 'so_lng=-97.74; path=/'; window.loadNearbyVenues(); });
   await page.waitForTimeout(800);

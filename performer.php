@@ -255,8 +255,9 @@ soPageHero([
 							<?php } ?>
 							<div id="eventsSection" class="section-artist-content event-row-all">
 								<?php foreach ($events as $event) { 
-									$eventDateRaw = (string) ($event['date']['date'] ?? '');   // an event without a date renders without one (no warning)
+									$eventDateRaw = (string) ($event['date']['date'] ?? '');
 									$timestamp    = $eventDateRaw !== '' ? strtotime($eventDateRaw) : false;
+									if (!$timestamp) { continue; }   // no usable date: not listed (date() of false would print 1 Jan 1970); the other renderers skip it too
 									$evtPerformers = $event['performers'] ?? [];
 									$names = array_map(function ($performer) {
 										return $performer['name'] ?? null;

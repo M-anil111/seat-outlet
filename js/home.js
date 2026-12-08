@@ -306,13 +306,14 @@ function soEsc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, functi
   // then on every call (a new place, a retry) loads at once, reading the place from the cookies at that moment.
   let venuesStarted = false;
   let venueWatcher = null;
-  // Both main.js and this file ask at start, and main.js asks again when the place is found: an identical start (same place) within 1.5 seconds
-  // of the last one is skipped. A failure clears it, so Try Again always goes through, and a different place always loads.
-  let venueLast = { key: '', at: 0 };
+  // main.js asks at start, again when the place is found (after the address lookup, up to about 4 seconds later) and this file asks when the block
+  // nears the screen. The same place is fetched once: it is remembered from the moment its request starts, whether it is still on its way or has
+  // answered, until the place changes or the request fails (a failure clears it, so Try Again always goes through). No clock is involved.
+  let venuePlace = null;
   function startVenues() {
-    const key = (getCookie('so_lat') || '') + '|' + (getCookie('so_lng') || '');
-    if (venueLast.key === key && Date.now() - venueLast.at < 1500) return;
-    venueLast = { key: key, at: Date.now() };
+    const place = (getCookie('so_lat') || '') + '|' + (getCookie('so_lng') || '');
+    if (venuePlace === place) return;
+    venuePlace = place;
     venuesStarted = true;
     loadVenuesNow();
   }
@@ -400,8 +401,9 @@ function soEsc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, functi
 
         })
         .catch(err => {
+          if (loadToken !== venueLoadToken) return;   // a newer request (another place) is in charge: its marker and its block are not touched by this failure
           console.error('VENUE ERROR:', err);
-          venueLast = { key: '', at: 0 };   // a failed block is never skipped as a repeat (Try Again)
+          venuePlace = null;   // a failed block is never skipped as a repeat (Try Again)
           const $vslider = $('.venue-slider');
           if ($vslider.hasClass('slick-initialized')) {
             $vslider.slick('unslick');
