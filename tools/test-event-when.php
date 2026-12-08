@@ -49,7 +49,7 @@ foreach (['ajax/get-location-category-events.php', 'cron/home-events.php'] as $f
     ewCheck("$f reads [date][text][time] and [date][date] only with a fallback", !preg_match('/\$event\[\'date\'\]\[\'(?:text|date)\'\](?:\[\'time\'\])?+(?!\s*\?\?)/', $src));
 }
 $perf = (string) file_get_contents($root . '/performer.php');
-ewCheck("performer.php's row loop reads the event date with a fallback", strpos($perf, "\$eventDateRaw = (string) (\$event['date']['date'] ?? '');") !== false);
+ewCheck("performer.php's row loop reads the event date with a fallback", strpos($perf, "\$eventDateRaw = is_string(\$event['date']['date'] ?? null)") !== false && strpos($perf, "(string) (\$event['date']['date']") === false);
 
 if ($fail) { echo "$fail check(s) failed\n"; exit(1); }
 echo "OK event when\n";

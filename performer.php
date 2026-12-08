@@ -255,7 +255,7 @@ soPageHero([
 							<?php } ?>
 							<div id="eventsSection" class="section-artist-content event-row-all">
 								<?php foreach ($events as $event) { 
-									$eventDateRaw = (string) ($event['date']['date'] ?? '');
+									$eventDateRaw = is_string($event['date']['date'] ?? null) ? trim($event['date']['date']) : '';   // only a string date is parsed (an array value would warn)
 									$timestamp    = $eventDateRaw !== '' ? strtotime($eventDateRaw) : false;
 									if (!$timestamp) { continue; }   // no usable date: not listed (date() of false would print 1 Jan 1970); the other renderers skip it too
 									$evtPerformers = $event['performers'] ?? [];
@@ -295,7 +295,7 @@ soPageHero([
 												</span>
 												<span class="dot">·</span>
 												<span class="time-clock">
-													<?php echo htmlspecialchars((string) ($event['date']['text']['time'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>
+													<?php echo htmlspecialchars(is_string($event['date']['text']['time'] ?? null) ? $event['date']['text']['time'] : '', ENT_QUOTES, 'UTF-8'); ?>
 												</span>
 												<i
 													class="bi bi-info-circle text-muted icon-i"
