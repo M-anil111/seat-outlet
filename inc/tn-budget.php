@@ -425,9 +425,22 @@ function tnTokenKeySuffix(string $extra = ''): string {
 }
 
 /** tnBudgetWaitRaw() with the time it took added to the page's Server-Timing ("budget": a visitor waits here, up to 1.5 s a call, for a token). */
+/**
+ * Waiting for budget tokens is capped per request, not only per call: a page waits at most TN_BUDGET_PAGE_WAIT seconds in all, then
+ * its remaining calls take a token only if one is there at once and otherwise answer from the stored or bulk copy straight away.
+ * Live, 10 Dec 2026: a cold event page waited 1.5 s for each of up to five calls (budget;dur=7500 in the slow-request log), took 6 to
+ * 9 s in all and usually still got no live data, while its PHP worker slept the whole time.
+ */
+const TN_BUDGET_PAGE_WAIT = 1.5;
+
 function tnBudgetWait(string $class, float $rate, string $dir, float $maxWait = 1.5, ?float $now = null): bool {
+    if ($class !== 'background' && $now === null) {
+        $maxWait = min($maxWait, max(0.0, TN_BUDGET_PAGE_WAIT - ($GLOBALS['tn_budget_waited'] ?? 0.0)));
+    }
     $t0 = microtime(true);
     $ok = tnBudgetWaitRaw($class, $rate, $dir, $maxWait, $now);
-    $GLOBALS['so_timers']['budget'] = ($GLOBALS['so_timers']['budget'] ?? 0.0) + (microtime(true) - $t0) * 1000;
+    $spent = microtime(true) - $t0;
+    $GLOBALS['tn_budget_waited'] = ($GLOBALS['tn_budget_waited'] ?? 0.0) + $spent;
+    $GLOBALS['so_timers']['budget'] = ($GLOBALS['so_timers']['budget'] ?? 0.0) + $spent * 1000;
     return $ok;
 }
