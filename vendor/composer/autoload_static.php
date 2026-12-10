@@ -33,7 +33,6 @@ class ComposerStaticInite81843fa80ed411e45d076162f8d2570
             'Psr\\Log\\' => 8,
             'Psr\\Http\\Message\\' => 17,
             'Psr\\Http\\Client\\' => 16,
-            'Predis\\' => 7,
         ),
         'M' => 
         array (
@@ -93,10 +92,6 @@ class ComposerStaticInite81843fa80ed411e45d076162f8d2570
         'Psr\\Http\\Client\\' => 
         array (
             0 => __DIR__ . '/..' . '/psr/http-client/src',
-        ),
-        'Predis\\' => 
-        array (
-            0 => __DIR__ . '/..' . '/predis/predis/src',
         ),
         'MaxMind\\Db\\' => 
         array (
