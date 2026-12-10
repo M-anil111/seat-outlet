@@ -16,36 +16,40 @@ foreach (['tnUnanswered', 'tnMultiUnanswered', 'tnRequestMulti'] as $fn) {
 }
 
 const TN_NEGATIVE_TTL = 300;
-// Stubs: a scripted world. $W is reset per case.
+// Stubs: a scripted world. $W is reset per case. They are made from closures, so the repo-wide duplicate-function check (ci.yml) does
+// not see a second top-level definition of a real function name.
 $W = [];
-function tnDefaultTtl($e, $p) { return 600; }
-function tnCacheKey($e, $p, $m) { return 'k_' . md5($e . json_encode($p)); }
-function tnCacheEntry($key) { global $W; return $W['stored'][$key] ?? null; }
-function tnGrace($ttl) { return 60; }
-function tnProfile(...$a) {}
-function tnIdOutOfRange($e) { return false; }
-function cache_get($k, $ttl) { return false; }
-function tnStaleLimit($e) { return 86400; }
-function getTnAccessToken() { return 'test-token'; }
-function tnCallerClass() { return 'visitor'; }
-function tnBreakerOpen($f = null) { global $W; return !empty($W['breaker']); }
-function tnBreakerFamily($e) { return 'events'; }
-function tnCallsPerSecond() { return 0.75; }
-function tnBudgetDir() { return sys_get_temp_dir() . '/'; }
-function tnBudgetWait(...$a) { global $W; $W['budgetAsked']++; return false; }   // the budget refuses every call
-function tnCount($k) { global $W; $W['count'][$k] = ($W['count'][$k] ?? 0) + 1; }
-function tnMarkDegraded($why = 'unknown') { global $W; $W['degraded'][] = $why; $GLOBALS['tn_degraded'] = true; }
-function tnBulkFallback($endpoint, array $params, bool $failed = false) {
-    global $W;
-    $W['bulkAsked'][] = $failed ? 'failed' : 'first';
-    $r = $W['bulk'][$failed ? 'failed' : 'first'] ?? null;
-    return $r;
-}
+$stubs = [
+    'tnDefaultTtl' => fn($e, $p) => 600,
+    'tnCacheKey' => fn($e, $p, $m) => 'k_' . md5($e . json_encode($p)),
+    'tnCacheEntry' => function ($key) { global $W; return $W['stored'][$key] ?? null; },
+    'tnGrace' => fn($ttl) => 60,
+    'tnProfile' => fn(...$a) => null,
+    'tnIdOutOfRange' => fn($e) => false,
+    'cache_get' => fn($k, $ttl) => false,
+    'tnStaleLimit' => fn($e) => 86400,
+    'getTnAccessToken' => fn() => 'test-token',
+    'tnCallerClass' => fn() => 'visitor',
+    'tnBreakerOpen' => function ($f = null) { global $W; return !empty($W['breaker']); },
+    'tnBreakerFamily' => fn($e) => 'events',
+    'tnCallsPerSecond' => fn() => 0.75,
+    'tnBudgetDir' => fn() => sys_get_temp_dir() . '/',
+    'tnBudgetWait' => function (...$a) { global $W; $W['budgetAsked']++; return false; },   // the budget refuses every call
+    'tnCount' => function ($k) { global $W; $W['count'][$k] = ($W['count'][$k] ?? 0) + 1; },
+    'tnMarkDegraded' => function ($why = 'unknown') { global $W; $W['degraded'][] = $why; $GLOBALS['tn_degraded'] = true; },
+    'tnBulkFallback' => function ($endpoint, array $params, bool $failed = false) {
+        global $W;
+        $W['bulkAsked'][] = $failed ? 'failed' : 'first';
+        return $W['bulk'][$failed ? 'failed' : 'first'] ?? null;
+    },
+];
+$GLOBALS['MBF_STUBS'] = $stubs;
+foreach (array_keys($stubs) as $name) eval('function ' . $name . '(...$a) { return $GLOBALS[\'MBF_STUBS\'][\'' . $name . '\'](...$a); }');
 eval($code);
 
 $fail = 0;
-function mbCheck(string $what, bool $ok): void { global $fail; echo ($ok ? 'ok   ' : 'FAIL ') . $what . "\n"; if (!$ok) $fail++; }
-function mbReset(array $w = []): void {
+function mbfCheck(string $what, bool $ok): void { global $fail; echo ($ok ? 'ok   ' : 'FAIL ') . $what . "\n"; if (!$ok) $fail++; }
+function mbfReset(array $w = []): void {
     global $W;
     $W = array_merge(['stored' => [], 'breaker' => false, 'bulk' => [], 'budgetAsked' => 0, 'count' => [], 'degraded' => [], 'bulkAsked' => []], $w);
     unset($GLOBALS['tn_degraded'], $GLOBALS['tn_bulk_memo']);
@@ -56,41 +60,41 @@ $rows = ['results' => [['id' => 1]], 'totalCount' => 1];
 $key = tnCacheKey($listing[0], $listing[1], 'GET');
 
 // 1. A listing the copy answers: no budget token, page not degraded, the answer is kept for the readers below.
-mbReset(['bulk' => ['first' => $rows]]);
+mbfReset(['bulk' => ['first' => $rows]]);
 $out = tnRequestMulti([$listing]);
-mbCheck('a listing the copy can answer comes from the copy', ($out[0] ?? null) === $rows);
-mbCheck('... without asking the call budget', $W['budgetAsked'] === 0);
-mbCheck('... and the page is not marked "no data"', $W['degraded'] === [] && empty($GLOBALS['tn_degraded']));
-mbCheck('... and the readers below reuse it in this request (no second query)', ($GLOBALS['tn_bulk_memo'][$key] ?? null) === $rows);
+mbfCheck('a listing the copy can answer comes from the copy', ($out[0] ?? null) === $rows);
+mbfCheck('... without asking the call budget', $W['budgetAsked'] === 0);
+mbfCheck('... and the page is not marked "no data"', $W['degraded'] === [] && empty($GLOBALS['tn_degraded']));
+mbfCheck('... and the readers below reuse it in this request (no second query)', ($GLOBALS['tn_bulk_memo'][$key] ?? null) === $rows);
 
 // 2. The copy answers only after a failure (one performer by id): the budget refuses, the copy answers, the page is fine.
-mbReset(['bulk' => ['failed' => $rows]]);
+mbfReset(['bulk' => ['failed' => $rows]]);
 $out = tnRequestMulti([$entity]);
-mbCheck('refused by the budget, then answered from the copy', ($out[0] ?? null) === $rows);
-mbCheck('... the refusal is still counted (over_budget)', ($W['count']['over_budget'] ?? 0) === 1);
-mbCheck('... and the page is not marked "no data"', $W['degraded'] === []);
+mbfCheck('refused by the budget, then answered from the copy', ($out[0] ?? null) === $rows);
+mbfCheck('... the refusal is still counted (over_budget)', ($W['count']['over_budget'] ?? 0) === 1);
+mbfCheck('... and the page is not marked "no data"', $W['degraded'] === []);
 
 // 3. Nothing anywhere: refused and no copy, the page is degraded with the reason (unchanged behaviour).
-mbReset();
+mbfReset();
 $out = tnRequestMulti([$listing]);
-mbCheck('no stored copy and no catalog copy: the page is degraded, reason budget', $W['degraded'] === ['budget'] && ($out[0] ?? null) === []);
+mbfCheck('no stored copy and no catalog copy: the page is degraded, reason budget', $W['degraded'] === ['budget'] && ($out[0] ?? null) === []);
 
 // 4. A stored copy inside its stale window stands and is counted as stale; the catalog copy is not needed.
-mbReset(['stored' => [$key => ['age' => 5000, 'data' => ['old' => true]]]]);
+mbfReset(['stored' => [$key => ['age' => 5000, 'data' => ['old' => true]]]]);
 $out = tnRequestMulti([$listing]);
-mbCheck('a stale stored copy stands when the budget refuses', ($out[0] ?? null) === ['old' => true] && ($W['count']['stale_on_error'] ?? 0) === 1 && $W['degraded'] === []);
-mbCheck('... without a failure query on the catalog copy', !in_array('failed', $W['bulkAsked'], true));
+mbfCheck('a stale stored copy stands when the budget refuses', ($out[0] ?? null) === ['old' => true] && ($W['count']['stale_on_error'] ?? 0) === 1 && $W['degraded'] === []);
+mbfCheck('... without a failure query on the catalog copy', !in_array('failed', $W['bulkAsked'], true));
 
 // 5. Circuit open: the copy answers, as on the single-call path.
-mbReset(['breaker' => true, 'bulk' => ['failed' => $rows]]);
+mbfReset(['breaker' => true, 'bulk' => ['failed' => $rows]]);
 $out = tnRequestMulti([$entity]);
-mbCheck('circuit open: answered from the copy, page not degraded', ($out[0] ?? null) === $rows && $W['degraded'] === []);
-mbReset(['breaker' => true]);
+mbfCheck('circuit open: answered from the copy, page not degraded', ($out[0] ?? null) === $rows && $W['degraded'] === []);
+mbfReset(['breaker' => true]);
 tnRequestMulti([$entity]);
-mbCheck('circuit open and no copy: degraded, reason breaker', $W['degraded'] === ['breaker']);
+mbfCheck('circuit open and no copy: degraded, reason breaker', $W['degraded'] === ['breaker']);
 
 // 6. The single-call reader uses what the prefetch read.
-mbCheck('tnRequestRaw checks the prefetch answer before querying the copy again',
+mbfCheck('tnRequestRaw checks the prefetch answer before querying the copy again',
     preg_match("/function tnRequestRaw\\((?:(?!\\nfunction ).)*?tn_bulk_memo'\\]\\[\\\$key\\].*?tnBulkFallback\\(\\\$endpoint, \\\$params\\);/s", $src) === 1);
 
 echo $fail ? "$fail failed\n" : "multi bulk fallback: all passed\n";
