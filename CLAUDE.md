@@ -41,6 +41,15 @@ A PHP 8.1+ ticket marketplace on MariaDB/MySQL. Ticket data, prices, seat maps a
 - Keep fixes small and tested; add or extend a `tools/test-*.php` for every fix and list it in `ci.yml`.
 - Anything that changes a production setting, deletes files or data, or is hard to undo needs the owner's explicit approval first.
 
+## Load safety (standing instruction from the owner)
+
+The live site must never go down because of our work. Go slowly, one small step at a time.
+
+- Never load-test, crawl or hammer live or beta. Fetch a handful of pages at most, one at a time, with a pause between requests; measure locally for anything heavier.
+- No bulk jobs on the server (imports, re-indexing, cache rebuilds, mass image work) without the owner's approval and a quiet hour.
+- A change that adds a query, a TN call or a per-request loop to a hot page needs a measured cost first; prefer caching, deferring and reading from the local copy.
+- Ship one change at a time, watch the error log and Sentry after each deploy, and keep every change easy to roll back.
+
 ## Checks before a pull request
 
 `php tools/check-env.php`, the test loop in `README.md`, `php tools/check-arg-counts.php .`, `php tools/check-undefined-functions.php .`, `composer audit`.
