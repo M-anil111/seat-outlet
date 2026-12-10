@@ -428,6 +428,18 @@ function tnUnanswered(bool $hadStored, string $why = 'unknown'): void {
 }
 
 /**
+ * One request of a tnRequestMulti() batch that got no live answer: the stored copy stands (counted as stale), else the local catalog copy
+ * answers it, and only then is the page degraded. The same order as tnFetchStore() and tnRequestRaw(). $item is [endpoint, params, ttl, key].
+ */
+function tnMultiUnanswered(array &$out, $i, array $item, string $why): void {
+    if (empty($out[$i])) {
+        $bulk = tnBulkFallback($item[0], $item[1], true);
+        if ($bulk !== null) { $out[$i] = $bulk; if ($item[3] !== null) $GLOBALS['tn_bulk_memo'][$item[3]] = $bulk; return; }
+    }
+    tnUnanswered(!empty($out[$i]), $why);
+}
+
+/**
  * Counts one kind of TicketNetwork outcome for the day (visitor requests only), so the real failure rate is measured, not guessed.
  * Kinds: live_call, stale_on_error, event_copy, event_snapshot, no_data, trip_<family>. The file is cache/tn_stats_<date>.json;
  * ajax/health.php reports today's counts. A counting fault never affects a page.
@@ -669,6 +681,7 @@ function tnRequestRaw($endpoint, $params = [], $method = 'GET', $ttl = null) {
     // no ticket call, so a visitor never waits on the call budget. What the copy cannot answer (a filter it does not parse, one event)
     // falls through to the live call below, exactly as before. With the switch off this returns null at once.
     if ($method === 'GET') {
+        if ($key !== null && isset($GLOBALS['tn_bulk_memo'][$key])) return $GLOBALS['tn_bulk_memo'][$key];   // tnRequestMulti() already read it
         $bulk = tnBulkFallback($endpoint, $params);
         if ($bulk !== null) return $bulk;
     }
@@ -796,6 +809,10 @@ function tnRequestMulti(array $requests) {
             continue;
         }
         if (tnIdOutOfRange($endpoint)) { $out[$i] = ['Message' => 'The requested resource was not found.']; continue; }
+        // Bulk first, as tnRequestRaw() does: a listing the local catalog copy can answer needs no live call and no budget token.
+        // 10 Dec 2026: the prefetch skipped this, spent tokens on listings the copy could answer and, when refused, marked the page
+        // "no data" although the readers further down then filled it from the copy; such a page was also never kept by the page cache.
+        if (($bulk = tnBulkFallback($endpoint, $params)) !== null) { $out[$i] = $GLOBALS['tn_bulk_memo'][$key] = $bulk; continue; }
         if ($entry === null && $ttl > 0 && ($neg = cache_get($key . '_nf', TN_NEGATIVE_TTL)) !== false) { $out[$i] = $neg; continue; }
         $out[$i] = ($entry !== null && $entry['age'] <= tnStaleLimit($endpoint)) ? $entry['data'] : [];
         $todo[$i] = [$endpoint, $params, $ttl, $key];
@@ -812,7 +829,7 @@ function tnRequestMulti(array $requests) {
     foreach ($todo as $i => [$endpoint, $params]) {
         // A family whose circuit is open is not called (the other families in this batch still are).
         if (tnBreakerOpen(tnBreakerFamily($endpoint))) {
-            tnUnanswered(!empty($out[$i]), 'breaker');
+            tnMultiUnanswered($out, $i, $todo[$i], 'breaker');
             continue;
         }
         // Every outbound call takes a token from the shared budget. A call over budget is not sent: the page answers from its stored copy.
@@ -820,7 +837,7 @@ function tnRequestMulti(array $requests) {
         // rather than fail on the spot (that failure was most of the "no data" pages).
         if (!tnBudgetWait($callerClass, tnCallsPerSecond(), tnBudgetDir(), max(0.0, $deadline - microtime(true)))) {
             tnCount('over_budget');
-            tnUnanswered(!empty($out[$i]), 'budget');
+            tnMultiUnanswered($out, $i, $todo[$i], 'budget');
             continue;
         }
         $handles[$i] = tnBuildHandle($endpoint, $params, 'GET', $token);
@@ -856,7 +873,7 @@ function tnRequestMulti(array $requests) {
             }
         }
         if ($skipped) {
-            tnUnanswered(!empty($out[$i]), 'budget');
+            tnMultiUnanswered($out, $i, $todo[$i], 'budget');
         } elseif ($r['ok'] && $r['cacheable'] && !empty($out[$i]) && tnEmptyListSuspect($endpoint, $r['data'], $out[$i])) {
             tnCount('empty_suspect');   // the stored list (still inside its stale window) stands; see tnFetchStore()
         } elseif ($r['ok']) {
@@ -870,7 +887,7 @@ function tnRequestMulti(array $requests) {
             $after = $retried ? ($GLOBALS['tn_retry_after'] ?? null) : $afterFirst;
             if (!empty($r['throttled'])) tnCount('throttled');
             tnBreakerTrip($endpoint . ' ' . $r['error'], !empty($r['throttled']) ? tnThrottleWait($after, TN_BREAKER_THROTTLE_SECONDS) : TN_BREAKER_SECONDS, tnBreakerFamily($endpoint));
-            tnUnanswered(!empty($out[$i]), !empty($r['throttled']) ? 'throttled' : 'api_error');
+            tnMultiUnanswered($out, $i, $todo[$i], !empty($r['throttled']) ? 'throttled' : 'api_error');
         }
         curl_multi_remove_handle($mh, $ch);
     }
