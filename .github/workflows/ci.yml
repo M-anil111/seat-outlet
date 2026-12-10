@@ -284,6 +284,8 @@ jobs:
         run: php tools/test-images-created-at.php
       - name: Database reconnect (soDbRetry)
         run: php tools/test-db-retry.php
+      - name: "Database down for a moment: soDbRetry throws the usual database error, never a PHP Error (500)"
+        run: php tools/test-db-retry-down.php
       - name: Verified orders (record once, claim the purchase once)
         run: php tools/test-order-verify-db.php
       - name: Email sign-ups (new, repeat, same answer to the visitor)
