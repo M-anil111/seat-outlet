@@ -3,7 +3,7 @@
         'name' => 'seat-outlet/site',
         'pretty_version' => 'dev-main',
         'version' => 'dev-main',
-        'reference' => 'd052563b8c780f8637035e5e0590022eb86eecf6',
+        'reference' => '188daded9a9d479742d1f1c02995c0138cf5a431',
         'type' => 'project',
         'install_path' => __DIR__ . '/../../',
         'aliases' => array(),
@@ -82,15 +82,6 @@
             'aliases' => array(),
             'dev_requirement' => false,
         ),
-        'predis/predis' => array(
-            'pretty_version' => 'v3.3.0',
-            'version' => '3.3.0.0',
-            'reference' => '153097374b39a2f737fe700ebcd725642526cdec',
-            'type' => 'library',
-            'install_path' => __DIR__ . '/../predis/predis',
-            'aliases' => array(),
-            'dev_requirement' => false,
-        ),
         'psr/http-client' => array(
             'pretty_version' => '1.0.3',
             'version' => '1.0.3.0',
@@ -157,7 +148,7 @@
         'seat-outlet/site' => array(
             'pretty_version' => 'dev-main',
             'version' => 'dev-main',
-            'reference' => 'd052563b8c780f8637035e5e0590022eb86eecf6',
+            'reference' => '188daded9a9d479742d1f1c02995c0138cf5a431',
             'type' => 'project',
             'install_path' => __DIR__ . '/../../',
             'aliases' => array(),
