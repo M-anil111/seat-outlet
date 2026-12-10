@@ -30,16 +30,16 @@ foreach ($tabs as $tab) {
             $eventName = $event['text']['name'] ?? '';
             $venueName = $event['venue']['text']['name'] ?? '';
             $evtPerformer = $event['performers'][0]['name'] ?? '';
-            $eventDateRaw = $event['date']['date'];
-            $timestamp    = strtotime($eventDateRaw);
-            $time = $event['date']['text']['time'];
+            $when         = soEventWhen($event);   // no assumption that the date's text parts exist (see soEventWhen)
+            $timestamp    = $when['ts'];
+            $time         = $when['time'];
             $city  = $event['city']['text']['name'] ?? '';
             $state = $event['stateProvince']['text']['abbr'] ?? '';
     
             $output[] = [
                 'id'              => (int)($event['id'] ?? 0),
                 'name'            => $eventName,
-                'date'            => $timestamp ? date('D, d M y', $timestamp) . ', ' . $time : '',
+                'date'            => $when['text'],
                 'venue'           => $venueName,
                 'price'           => $event['pricingInfo']['lowPrice']['text']['formatted'] ?? '',
                 'loc'             => trim($city . ', ' . $state),

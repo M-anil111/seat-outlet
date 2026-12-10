@@ -13,6 +13,21 @@ if (PHP_SAPI !== 'cli' && isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVE
  * (and hides the strip when that date has passed). Without scripting the absolute date is shown, which is never wrong.
  */
 
+/**
+ * An event's date as the cards show it, read without assuming the fields exist: events from the local copy of the catalog carry a date but not always its
+ * text parts (production, 28 Nov to 4 Dec 2026: "Trying to access array offset on null" 3,440 times from ajax/get-location-category-events.php, each one
+ * a Sentry event, and cards that read "Sat, 12 Dec 26, " with nothing after the comma). Returns ts (timestamp or false), time (text, '') and text
+ * ("Sat, 12 Dec 26, 8:00 PM", "Sat, 12 Dec 26" when no time is known, '' when no date).
+ */
+function soEventWhen(array $event): array {
+    $raw = $event['date']['date'] ?? '';
+    $raw = is_string($raw) ? trim($raw) : '';
+    $ts = $raw !== '' ? strtotime($raw) : false;
+    $time = $event['date']['text']['time'] ?? '';
+    $time = is_string($time) ? trim($time) : '';
+    return ['ts' => $ts ?: false, 'time' => $time, 'text' => $ts ? date('D, d M y', $ts) . ($time !== '' ? ', ' . $time : '') : ''];
+}
+
 /** Facts of a list of events (the ticket API's records): next, price, venues, cities, span. Past dates are ignored. */
 function soPageFacts(array $events, ?int $now = null): array {
     $now = $now ?? time();
@@ -61,15 +76,18 @@ function soPageWhere(array $e): string {
 
 /**
  * One sentence of facts for under an intro: the lowest price and how far the listed dates run. '' when there is nothing dated to say.
- * $scope: "at <name>", "in <place>" or "for <name>" (what the dates are of).
+ * $scope: "at <name>", "in <place>" or "for <name>" (what the dates are of). $startKnown: the intro has already named the first date, so the
+ * sentence says only where the dates run to ("run through Feb 20, 2027") instead of repeating it.
  */
-function soPageFactsSentence(array $events, string $scope, ?int $now = null): string {
+function soPageFactsSentence(array $events, string $scope, ?int $now = null, bool $startKnown = false): string {
     $f = soPageFacts($events, $now);
     if ($f['count'] === 0) return '';
     $parts = [];
     if ($f['lowText'] !== '') $parts[] = 'tickets start from ' . $f['lowText'];
     $first = date('M j, Y', $f['nextTs']); $last = date('M j, Y', $f['lastTs']);
-    $parts[] = $first === $last ? "the date listed is $first" : "the dates listed run from $first to $last";
+    if ($first === $last) { if (!$startKnown) $parts[] = "the date listed is $first"; }
+    else $parts[] = $startKnown ? "the dates listed run through $last" : "the dates listed run from $first to $last";
+    if (!$parts) return '';
     return ucfirst(implode(', and ', $parts)) . ' ' . $scope . '.';
 }
 
@@ -101,7 +119,7 @@ function soPageFaqs(array $c, int $max = 10, ?int $now = null): array {
             if ($names) $out[] = ["What is coming up at $name?", 'The next dates listed include ' . soPageList(array_flip($names), 3) . '. Choose a date above to see its seats and prices.'];
         } else {
             if (count($f['venues']) > 1 || ($kind === 'artist' && $f['venues'])) {
-                $out[] = [$kind === 'artist' ? "Which venues is $name playing?" : "Which venues have events $at?", 'The dates listed include ' . soPageList($f['venues'], 3) . '. Open a date to see its seat map.'];
+                $out[] = [$kind === 'artist' ? "Which venues is $name playing?" : ($kind === 'location' ? "Where are the $name events held?" : "Which venues have events $at?"), 'The dates listed include ' . soPageList($f['venues'], 3) . '. Open a date to see its seat map.'];
             }
             if ($kind === 'artist' && count($f['cities']) > 1) {
                 $out[] = ["Where is $name performing?", "The dates listed are in " . soPageList($f['cities'], 4) . '. Use the location filter above to find the date nearest to you.'];
@@ -112,7 +130,9 @@ function soPageFaqs(array $c, int $max = 10, ?int $now = null): array {
         }
     }
     // Policies the site already states on its event, venue and artist pages, word for word in substance.
-    $out[] = ["When will I receive my $name tickets?", 'Tickets ship in time for at least one delivery attempt before the event. The event page shows the delivery options for your order.'];
+    // "tickets for Blue Hall" and "tickets for Jane Doe" read well and do not repeat "<name> tickets" (the page's keyword phrase) once more;
+    // "tickets for Austin, TX" and "tickets for Jazz in Austin, TX" do not, so city and location pages ask it without a name.
+    $out[] = [in_array($kind, ['venue', 'artist'], true) ? "When will I receive my tickets for $name?" : 'When will I receive my tickets?', 'Tickets ship in time for at least one delivery attempt before the event. The event page shows the delivery options for your order.'];
     $out[] = ['What happens if an event is canceled?', 'You get a full refund (delivery fees excluded). If the event is rescheduled, your tickets stay valid for the new date. Every order is covered by our 100% guarantee.'];
     $out[] = ["Are tickets $at on Seat Outlet guaranteed?", 'Yes. Every order is covered by our 100% guarantee: valid tickets, delivery before the event, and a refund if the event is canceled and not rescheduled. Seat Outlet is a resale marketplace, so prices may be above or below face value.'];
     return array_slice($out, 0, max(0, $max));

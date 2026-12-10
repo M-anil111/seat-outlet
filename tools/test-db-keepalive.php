@@ -42,5 +42,8 @@ dkCheck('soDbRetry answers after the connection was closed by the server', $valu
 $cron = (string) file_get_contents(__DIR__ . '/../cron/tn-bulk-import.php');
 dkCheck('the bulk importer checks the connection before each page write', strpos($cron, 'soDbEnsure(MYSQLI)') !== false);
 
+$counties = (string) file_get_contents(__DIR__ . '/../inc/counties.php');
+dkCheck('the county resolver checks the connection before each write (its lookups and sleep idle the connection)', preg_match('/soDbEnsure\(MYSQLI\);\s*\n\s*if \(\$county\)/', $counties) === 1);
+
 echo $fail ? "\ndb keepalive: $fail failed\n" : "\ndb keepalive: all passed\n";
 exit($fail ? 1 : 0);

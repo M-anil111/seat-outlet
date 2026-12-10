@@ -195,6 +195,10 @@ soPageHero([
 							</div>
 						</div>
 					</div>
+					<?php if (!empty($events)) { ?>
+					<p class="so-ent-intro">Seat Outlet lists <?php echo htmlspecialchars(soCountWord((int) $total_count, 'upcoming ' . rtrim($soNoun[0], 's')), ENT_QUOTES, 'UTF-8'); ?> for <?php echo htmlspecialchars($artistName, ENT_QUOTES, 'UTF-8'); ?>. Compare seats and prices for each date before you buy. <?php echo htmlspecialchars(soPageFactsSentence($events, 'for ' . $artistName), ENT_QUOTES, 'UTF-8'); ?></p>
+						<?php echo soUrgencyStripHtml($events, true); ?>
+					<?php } ?>
 					<div class="list-category-bg py-4">
 						<div class="filter-bar">
 							<input type="hidden" id="latEvent" value="">
@@ -219,7 +223,7 @@ soPageHero([
 									</div>
 								</div>
 								<details class="so-dd so-dd--near" data-so-dd="when">
-									<summary class="so-chip" aria-label="Dates"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span data-so-dd-label data-default="Date">Date</span><svg class="so-chip__caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+									<summary class="so-chip"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span data-so-dd-label data-default="Date">Date</span><svg class="so-chip__caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
 									<div class="so-dd__menu so-pop">
 										<button type="button" class="so-pop__row is-active" data-so-when="" data-label="Date">All dates</button>
 										<?php foreach (LISTING_WHEN as $wk => $wl) { ?><button type="button" class="so-pop__row" data-so-when="<?php echo $wk; ?>"><?php echo htmlspecialchars($wl, ENT_QUOTES, 'UTF-8'); ?></button><?php } ?>
@@ -238,8 +242,6 @@ soPageHero([
 							<div id="location-no-results" class="text-center no-location"></div>
 						</div>
 						<?php if (!empty($events)) { ?>
-							<p class="so-ent-intro">Seat Outlet lists <?php echo htmlspecialchars(soCountWord((int) $total_count, 'upcoming ' . rtrim($soNoun[0], 's')), ENT_QUOTES, 'UTF-8'); ?> for <?php echo htmlspecialchars($artistName, ENT_QUOTES, 'UTF-8'); ?>. Compare seats and prices for each date before you buy. <?php echo htmlspecialchars(soPageFactsSentence($events, 'for ' . $artistName), ENT_QUOTES, 'UTF-8'); ?></p>
-							<?php echo soUrgencyStripHtml($events, true); ?>
 							<?php if (!$weekendGroups) { soRenderDateStrip(['mode' => 'events', 'noun' => $performer['text']['name'] ?? 'this artist']); } ?>
 							<?php if ($weekendGroups) { ?>
 								<div class="so-weekends" data-so-weekends role="group" aria-label="Choose a weekend">
@@ -253,8 +255,9 @@ soPageHero([
 							<?php } ?>
 							<div id="eventsSection" class="section-artist-content event-row-all">
 								<?php foreach ($events as $event) { 
-									$eventDateRaw = $event['date']['date'];
-									$timestamp    = strtotime($eventDateRaw);
+									$eventDateRaw = is_string($event['date']['date'] ?? null) ? trim($event['date']['date']) : '';   // only a string date is parsed (an array value would warn)
+									$timestamp    = $eventDateRaw !== '' ? strtotime($eventDateRaw) : false;
+									if (!$timestamp) { continue; }   // no usable date: not listed (date() of false would print 1 Jan 1970); the other renderers skip it too
 									$evtPerformers = $event['performers'] ?? [];
 									$names = array_map(function ($performer) {
 										return $performer['name'] ?? null;
@@ -292,7 +295,7 @@ soPageHero([
 												</span>
 												<span class="dot">·</span>
 												<span class="time-clock">
-													<?php echo htmlspecialchars((string) ($event['date']['text']['time'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>
+													<?php echo htmlspecialchars(is_string($event['date']['text']['time'] ?? null) ? $event['date']['text']['time'] : '', ENT_QUOTES, 'UTF-8'); ?>
 												</span>
 												<i
 													class="bi bi-info-circle text-muted icon-i"

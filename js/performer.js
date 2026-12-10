@@ -37,7 +37,12 @@
   const sections = document.querySelectorAll('.tab-section');
   const offset = 120;
   
+  // One pass per animation frame, and a passive listener: the handler reads every section's position, and a fast scroll fires far more events than frames.
+  let tabsFrame = 0;
   window.addEventListener('scroll', () => {
+    if (tabsFrame) return;
+    tabsFrame = requestAnimationFrame(() => {
+      tabsFrame = 0;
       let currentId = null;
   
       sections.forEach(section => {
@@ -55,7 +60,8 @@
               );
           });
       }
-  });
+    });
+  }, { passive: true });
   
   /* =====================================================
      ARTIST SUBMENU CHANGE ON SCROLL End

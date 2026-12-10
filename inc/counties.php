@@ -80,6 +80,9 @@ function soCountyResolvePending(int $limit = 150): array {
         $city = function_exists('getTnCityById') ? getTnCityById($id) : [];
         $geo = $city['geoLocation'] ?? [];
         $county = isset($geo['latitude'], $geo['longitude']) ? soCountyFromCensus((float) $geo['latitude'], (float) $geo['longitude']) : null;
+        // The two lookups above and the sleep below keep this connection idle for seconds per city (up to 150 cities): the server closes it
+        // ("MySQL server has gone away", Sentry SEAT-OUTLET-23, 25 times from the cron), so it is checked, and reconnected, before each write.
+        if (function_exists('soDbEnsure')) soDbEnsure(MYSQLI);
         if ($county) {
             $st = MYSQLI->prepare("UPDATE city_counties SET county_fips = ?, county_name = ?, status = 'ok', checked_at = NOW() WHERE city_id = ?");
             $fips = $county['fips']; $nm = $county['name'];

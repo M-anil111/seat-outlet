@@ -42,6 +42,8 @@ soPageContentTestCheck('no events gives zero facts', soPageFacts([], $now)['coun
 $s = soPageFactsSentence($events, 'at Blue Hall', $now);
 soPageContentTestCheck('sentence names the lowest price and the span', strpos($s, 'Tickets start from $35') === 0 && strpos($s, 'Jun 12, 2026 to Sep 1, 2026') !== false && substr($s, -1) === '.');
 soPageContentTestCheck('no dates, no sentence', soPageFactsSentence([], 'at X', $now) === '');
+soPageContentTestCheck('when the intro names the first date, the sentence only says where the dates run to', soPageFactsSentence($events, 'at Blue Hall', $now, true) === 'Tickets start from $35, and the dates listed run through Sep 1, 2026 at Blue Hall.');
+soPageContentTestCheck('a single date the intro already named adds only the price', soPageFactsSentence([$events[2]], 'at X', $now, true) === 'Tickets start from $60 at X.' && soPageFactsSentence([$ev(9, 'Free', '2026-06-12 20:00:00', 'V', 'C', null)], 'at X', $now, true) === '');
 soPageContentTestCheck('one date says "the date listed"', strpos(soPageFactsSentence([$events[2]], 'at X', $now), 'the date listed is Jun 12, 2026') !== false);
 
 // Questions: 5 to 10, built from the list, each page's own words.
@@ -63,6 +65,14 @@ soPageContentTestCheck('the limit is respected', count(soPageFaqs(['name' => 'Ja
 $all = json_encode([$venueFaqs, $cityFaqs, $artistFaqs]);
 soPageContentTestCheck('no scarcity or invented claims', !preg_match('/selling fast|only \d+ (left|tickets)|almost gone|hurry|sold out|cheapest|lowest price guaranteed|best price/i', $all));
 soPageContentTestCheck('no relative time words in cached text', !preg_match('/\b(today|tomorrow|tonight|this weekend|this week|in \d+ days)\b/i', $all));
+
+// Wording: names go where they read well.
+$locFaqs = soPageFaqs(['name' => 'Jane Doe in Austin, TX', 'events' => $events, 'kind' => 'location', 'noun' => 'concerts'], 10, $now);
+$locQs = implode(' | ', array_map(fn($qa) => $qa[0], $locFaqs));
+soPageContentTestCheck('location questions: venues question and delivery question read naturally', strpos($locQs, 'Where are the Jane Doe in Austin, TX events held?') !== false && strpos($locQs, 'When will I receive my tickets?') !== false && strpos($locQs, 'my Jane Doe in Austin') === false);
+soPageContentTestCheck('no question of ours repeats the page keyword phrase "<name> tickets"', !preg_match('/\\b(Blue Hall|Jane Doe) tickets\\b/i', implode(' | ', array_merge(array_map(fn($qa) => $qa[0], $venueFaqs), array_map(fn($qa) => $qa[0], $artistFaqs)))));
+soPageContentTestCheck('city questions do not say "my Austin, TX tickets"', strpos(implode(' | ', array_map(fn($qa) => $qa[0], $cityFaqs)), 'my Austin, TX tickets') === false);
+soPageContentTestCheck('venue and artist delivery questions name the place or artist without repeating "<name> tickets"', strpos(implode(' | ', array_map(fn($qa) => $qa[0], $venueFaqs)), 'my tickets for Blue Hall') !== false && strpos(implode(' | ', array_map(fn($qa) => $qa[0], $artistFaqs)), 'my tickets for Jane Doe') !== false);
 
 // Merging keeps the page's own questions first and drops repeats.
 $m = soPageFaqMerge([['How do I buy tickets?', 'Own answer.'], ['Own only?', 'Yes.']], [['how do I buy tickets', 'Other answer.'], ['New one?', 'Sure.']], 10);

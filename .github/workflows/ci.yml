@@ -315,6 +315,12 @@ jobs:
         run: php tools/test-feed-artists.php
       - name: Page content (5 to 10 customized questions, intro sentence, urgency strip) is built from the page's events and holds no time-relative words
         run: php tools/test-page-content.php
+      - name: The admin images list reads each row's key whichever way the table spells it (Sentry SEAT-OUTLET-2D, 2E)
+        run: php tools/test-admin-images-id.php
+      - name: An event without date text parts renders without a warning (production Sentry SEAT-OUTLET-20)
+        run: php tools/test-event-when.php
+      - name: Pages do not scroll themselves on load (the date strip reveals its pill sideways only)
+        run: php tools/test-no-autoscroll.php
       - name: Right-column tools (next up, quick filters, quick find) state only facts and are wired into the pages
         run: php tools/test-side-panel.php
       - name: The near-you section holds its place and cannot stay as placeholders
@@ -440,6 +446,12 @@ jobs:
 
       - name: The home event slider starts Slick once, on the real cards, and one list is fetched once
         run: node tools/test-home-slider.mjs http://127.0.0.1:8161
+
+      - name: The home venues block loads when it is near the screen, once (not at page load)
+        run: node tools/test-home-venues.mjs http://127.0.0.1:8161
+
+      - name: A date strip below the first screen does not scroll the page on load (it moves sideways only)
+        run: node tools/test-no-autoscroll.mjs http://127.0.0.1:8161
 
       - name: Stylesheet parts apply together (no partial states while they arrive)
         run: node tools/test-css-atomic.mjs http://127.0.0.1:8161

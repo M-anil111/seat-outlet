@@ -300,7 +300,39 @@ function soEsc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, functi
     await window.soBatchLoadImages(container, '.venue-dynamic-image', () => loadToken === venueLoadToken);
   }
   
-  window.loadNearbyVenues = function() { 
+  // Every caller (main.js asks at start, again when the place changes; this file asks when the block scrolls near) goes through this wrapper.
+  // main.js used to reach the loader directly, so the venues were fetched and a Slick slider started at page load although the block sits
+  // thousands of pixels down. Now the first call only arms an observer; the load happens when the block is within 600 px of the screen, and from
+  // then on every call (a new place, a retry) loads at once, reading the place from the cookies at that moment.
+  let venuesStarted = false;
+  let venueWatcher = null;
+  // main.js asks at start, again when the place is found (after the address lookup, up to about 4 seconds later) and this file asks when the block
+  // nears the screen. The same place is fetched once: it is remembered from the moment its request starts, whether it is still on its way or has
+  // answered, until the place changes or the request fails (a failure clears it, so Try Again always goes through). No clock is involved.
+  let venuePlace = null;
+  function startVenues() {
+    const place = (getCookie('so_lat') || '') + '|' + (getCookie('so_lng') || '');
+    if (venuePlace === place) return;
+    venuePlace = place;
+    venuesStarted = true;
+    loadVenuesNow();
+  }
+  window.loadNearbyVenues = function () {
+    const section = document.querySelector('.venue-section');
+    if (!section || !('IntersectionObserver' in window) || venuesStarted || section.getBoundingClientRect().top < window.innerHeight + 600) {
+      if (venueWatcher) { venueWatcher.disconnect(); venueWatcher = null; }
+      return startVenues();
+    }
+    if (venueWatcher) return;
+    venueWatcher = new IntersectionObserver(function (entries) {
+      if (!entries.some(function (e) { return e.isIntersecting; })) return;
+      venueWatcher.disconnect(); venueWatcher = null;
+      startVenues();
+    }, { rootMargin: '600px' });
+    venueWatcher.observe(section);
+  };
+
+  function loadVenuesNow() { 
       
       const container = document.querySelector('.venue-slider');
       if (!container) return;
@@ -369,7 +401,9 @@ function soEsc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, functi
 
         })
         .catch(err => {
+          if (loadToken !== venueLoadToken) return;   // a newer request (another place) is in charge: its marker and its block are not touched by this failure
           console.error('VENUE ERROR:', err);
+          venuePlace = null;   // a failed block is never skipped as a repeat (Try Again)
           const $vslider = $('.venue-slider');
           if ($vslider.hasClass('slick-initialized')) {
             $vslider.slick('unslick');
@@ -413,30 +447,8 @@ function soEsc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, functi
   }
  
   document.addEventListener('DOMContentLoaded', function () {
-
-    const venueSection = document.querySelector('.venue-section');
-    
-    // 🔥 VENUES
-    if (typeof loadNearbyVenues === 'function') {
-  
-      if (!venueSection) {
-        loadNearbyVenues(); // fallback
-      } else if (venueSection.getBoundingClientRect().top < window.innerHeight) {
-        loadNearbyVenues(); // already visible
-      } else {
-        const venueObserver = new IntersectionObserver((entries, observer) => {
-          entries.forEach(entry => {
-            if (entry.isIntersecting) {
-              loadNearbyVenues();
-              observer.disconnect();
-            }
-          });
-        }, { rootMargin: '600px' });
-  
-        venueObserver.observe(venueSection);
-      }
-    }
-  
+    // The wrapper above loads the block when it is near the screen (at once if it already is), so this only has to ask.
+    if (typeof loadNearbyVenues === 'function') { loadNearbyVenues(); }
   });
  
 /* =====================================================
