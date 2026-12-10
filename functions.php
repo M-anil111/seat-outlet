@@ -1504,7 +1504,13 @@ function getS3PublicUrl($key) {
  */
 function getArtistBio($artistName, $performerId) {
     $t0 = microtime(true);
-    $bio = get_bio($performerId);
+    try {
+        $bio = get_bio($performerId);
+    } catch (mysqli_sql_exception $e) {
+        // The database is down for a moment: the artist page still renders, without its bio (a fatal here on 10 Dec 2026)
+        error_log('getArtistBio: bio lookup failed: ' . $e->getMessage());
+        return '';
+    }
     $GLOBALS['so_timers']['bio'] = ($GLOBALS['so_timers']['bio'] ?? 0.0) + (microtime(true) - $t0) * 1000;
     if (!empty($bio)) {
         return $bio['bio'];
@@ -1634,16 +1640,21 @@ function soDbEnsure($mysqli): bool {
     try {
         $mysqli->query('SELECT 1');
         return true;
-    } catch (mysqli_sql_exception $e) {
+    } catch (mysqli_sql_exception | Error $e) {
+        // Error: a handle whose last reconnect failed is "not fully initialized" (live, 10 Dec 2026): it needs a reconnect too
         return soDbReconnect($mysqli);
     }
 }
 
 function soDbRetry(callable $fn, $mysqli = MYSQLI) {
     // A connection idle through an API wait is closed by the server: check it before the query (a no-op when it is alive, a reconnect
-    // when it is not). When even the reconnect fails the server is down: run the work once so the caller gets the real error, without a
-    // second round of reconnect attempts.
-    if (!soDbEnsure($mysqli)) return $fn($mysqli);
+    // when it is not). When even the reconnect fails the server is down: throw the usual "gone away" database error, which callers already
+    // catch. Running the work on that handle raised a PHP Error instead ("mysqli object is not fully initialized"), which nobody caught,
+    // so the visitor got a 500 (live, 10 Dec 2026 09:02 UTC). A non-mysqli argument still runs the work, as before.
+    if (!soDbEnsure($mysqli)) {
+        if ($mysqli instanceof mysqli) throw new mysqli_sql_exception('MySQL server has gone away (reconnect failed)', 2006);
+        return $fn($mysqli);
+    }
     try {
         return $fn($mysqli);
     } catch (mysqli_sql_exception $e) {
