@@ -2,7 +2,6 @@
 require_once __DIR__ . '/../inc/cli-guard.php';
 require_once __DIR__ . '/../inc/cron-report.php'; soCronWatch('home-events');   // a failure reaches the error log and Sentry
 require_once __DIR__ . '/../functions.php';
-soCronYieldIfBusy('home-events');   // background work yields to visitors when the server is busy or short of memory (inc/server-load.php)
 
 $tabs = ['concerts', 'sports', 'theatre', 'festival'];
 

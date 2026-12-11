@@ -2,7 +2,6 @@
 require_once __DIR__ . '/../inc/cli-guard.php';
 require_once __DIR__ . '/../inc/cron-report.php'; soCronWatch('home-categories');   // a failure reaches the error log and Sentry
 require_once __DIR__ . '/../functions.php';
-soCronYieldIfBusy('home-categories');   // background work yields to visitors when the server is busy or short of memory (inc/server-load.php)
 
 // Homepage "Browse by Categories": the subcategories of each root with the
 // most tickets on sale right now (the category tree has no salesRank, so

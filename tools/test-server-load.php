@@ -52,12 +52,30 @@ slCheck('memory: 8% free is tight at the default', soMemoryTight(0.08, 12.0), tr
 slCheck('memory: exactly at the limit is not tight', soMemoryTight(0.12, 12.0), false);
 slCheck('memory: no figure means not tight (nothing changes where it cannot be read)', soMemoryTight(null, 12.0) === (soMemoryFreeFraction() !== null && soMemoryFreeFraction() * 100 < 12.0), true);
 slCheck('memory: a limit of 0 turns the check off', soMemoryTight(0.01, 0.0), false);
-putenv('SO_BG_MIN_FREE_PERCENT=101');
-slCheck('memory: the environment limit is read (always tight above 100)', soServerBusy(), true);
+// The cgroup figure: the process's own cgroup, the first level with a numeric limit, and reclaimable file cache not counted as used.
+$cgRoot = sys_get_temp_dir() . '/zq_cg_' . getmypid();
+$mk = function (string $dir, array $files) { @mkdir($dir, 0777, true); foreach ($files as $n => $c) file_put_contents($dir . '/' . $n, $c); };
+$mk($cgRoot . '/svc/app', ['memory.current' => "900\n", 'memory.max' => "max\n", 'memory.stat' => "anon 500\ninactive_file 300\n"]);
+$mk($cgRoot . '/svc', ['memory.current' => "950\n", 'memory.max' => "1000\n", 'memory.stat' => "anon 600\ninactive_file 400\n"]);
+$mk($cgRoot, ['memory.current' => "9999\n", 'memory.max' => "max\n"]);
+slCheck('cgroup v2: the limit is found on the parent of the process cgroup, cache is subtracted', soCgroupMemory($cgRoot, "0::/svc/app\n"), [550, 1000]);
+slCheck('cgroup v2: no numeric limit anywhere gives no figure', soCgroupMemory($cgRoot, "0::/\n"), null);
+$mk($cgRoot . '/memory/box', ['memory.usage_in_bytes' => "800\n", 'memory.limit_in_bytes' => "2000\n", 'memory.stat' => "cache 500\ntotal_inactive_file 200\n"]);
+slCheck('cgroup v1: the memory controller line is used, total_inactive_file is subtracted', soCgroupMemory($cgRoot, "4:cpu:/x\n3:memory:/box\n"), [600, 2000]);
+slCheck('cgroup: a limit near the 64-bit maximum means no limit', (function () use ($cgRoot, $mk) { $mk($cgRoot . '/memory/open', ['memory.usage_in_bytes' => "5\n", 'memory.limit_in_bytes' => "9223372036854771712\n"]); return soCgroupMemory($cgRoot, "3:memory:/open\n"); })(), null);
+slCheck('cgroup: a path with .. cannot leave the root', soCgroupMemory($cgRoot, "0::/../../etc\n"), null);
+exec('rm -rf ' . escapeshellarg($cgRoot));
+
+// The scheduled jobs yield on memory too; the web-triggered refreshes keep the CPU-only rule (a squeeze must not let their data go stale).
+putenv('SO_BG_MIN_FREE_PERCENT=101');   // always tight, whatever the machine has (an unreadable figure is never tight, so skip where there is none)
+if (soMemoryFreeFraction() !== null) {
+    slCheck('memory: the environment limit is read (tight above 100)', soBackgroundShouldYield(), true);
+    slCheck('memory: soServerBusy() stays CPU-only (the web refreshes use it)', soServerBusy(0.1, 4, 0.0), false);
+}
 putenv('SO_BG_MIN_FREE_PERCENT=not-a-number');
-slCheck('memory: a bad environment value falls back to the default', is_bool(soServerBusy()), true);
+slCheck('memory: a bad environment value falls back to 12 (8% free is tight, 20% is not)', [soMemoryTight(0.08), soMemoryTight(0.20)], [true, false]);
 putenv('SO_BG_MIN_FREE_PERCENT');
-slCheck('memory: a test that passes a load is not changed by the machine memory', soServerBusy(0.1, 4, 0.0), false);
+slCheck('soBackgroundShouldYield follows the CPU rule too', (function () { putenv('SO_BG_MAX_LOAD=-1'); $r = soBackgroundShouldYield(); putenv('SO_BG_MAX_LOAD'); return $r; })(), true);
 
 // Heartbeat.
 @unlink($root . '/cache/zq_test.cron');
@@ -70,15 +88,27 @@ slCheck('an old heartbeat does not count', soCronRecentlyRan('zq_test', 60), fal
 
 // The wiring: each cron yields when busy (run for real with a limit nothing can stay under: they exit at once, with no network), the
 // web-triggered workers check both, and the heartbeats are written by the crons whose workers they silence.
-foreach (['warm-listings', 'warm-event-details', 'resolve-images', 'warm-snapshots', 'home-events', 'home-categories', 'home-venues', 'home-top-performers', 'indexnow', 'resolve-counties', 'send-alerts', 'send-price-alerts', 'build-search-vocab'] as $job) {
+foreach (['warm-listings', 'warm-event-details', 'resolve-images', 'warm-snapshots', 'resolve-counties', 'build-search-vocab'] as $job) {
     $out = []; $rc = 0;
     exec('SO_BG_MAX_LOAD=-1 php ' . escapeshellarg($root . '/cron/' . $job . '.php') . ' 2>&1', $out, $rc);
     $text = implode("\n", $out);
     slCheck("$job: exits 0 and says it skipped because the server is busy", [$rc, strpos($text, 'the server is busy') !== false], [0, true]);
 }
+// The senders and indexnow: a real run yields, --help and --dry-run always answer.
+foreach (['send-alerts', 'send-price-alerts', 'indexnow'] as $job) {
+    $out = []; $rc = 0;
+    exec('SO_BG_MAX_LOAD=-1 SO_INDEXNOW_KEY=zqtestkey12345 php ' . escapeshellarg($root . '/cron/' . $job . '.php') . ' --help 2>&1', $out, $rc);
+    slCheck("$job --help answers even when the server is busy", [$rc, strpos(implode("\n", $out), 'Usage') !== false], [0, true]);
+    $src = (string) file_get_contents($root . '/cron/' . $job . '.php');
+    slCheck("$job yields only after the options are read and only when not a dry run", strpos($src, "if (!\$dry) soCronYieldIfBusy('$job')") > strpos($src, "\$dry = isset(\$opts['dry-run'])"), true);
+}
+// The feed refreshers do not yield (their cached data ages out of the pages if they skip for long).
+foreach (['home-events', 'home-categories', 'home-venues', 'home-top-performers'] as $job) {
+    slCheck("$job does not skip on a busy server", strpos((string) file_get_contents($root . '/cron/' . $job . '.php'), 'soCronYieldIfBusy') === false, true);
+}
 $ws = (string) file_get_contents($root . '/cron/warm-snapshots.php');
 slCheck('warm-snapshots reads --status before it yields', strpos($ws, "isset(\$opts['status'])") < strpos($ws, "soCronYieldIfBusy('warm-snapshots')"), true);
-slCheck('warm-snapshots also stops in the middle of a run when busy', strpos($ws, '% 25 === 0 && soServerBusy()') !== false, true);
+slCheck('warm-snapshots also stops in the middle of a run when busy', strpos($ws, '% 25 === 0 && soBackgroundShouldYield()') !== false, true);
 slCheck('resolve-images leaves a heartbeat', strpos((string) file_get_contents($root . '/cron/resolve-images.php'), "soCronHeartbeat('image_worker')") !== false, true);
 slCheck('build-sitemaps leaves a heartbeat', strpos((string) file_get_contents($root . '/cron/build-sitemaps.php'), "soCronHeartbeat('sitemap_worker')") !== false, true);
 slCheck('the image worker stands down for the cron or a busy server', strpos((string) file_get_contents($root . '/inc/images.php'), "soCronRecentlyRan('image_worker', 1800) || soServerBusy()") !== false, true);

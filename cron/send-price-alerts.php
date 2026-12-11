@@ -14,7 +14,6 @@ require_once __DIR__ . '/../inc/cron-report.php'; soCronWatch('send-price-alerts
  * message, and its baseline then moves to the price that was mailed. Schedule: every 2 to 4 hours (see docs/launch-checklist.md).
  */
 require_once __DIR__ . '/../functions.php';
-soCronYieldIfBusy('send-price-alerts');   // background work yields to visitors when the server is busy or short of memory (inc/server-load.php)
 require_once __DIR__ . '/../inc/leads-core.php';
 require_once __DIR__ . '/../inc/lead-mail.php';
 
@@ -24,6 +23,7 @@ if (isset($opts['help'])) {
     exit(0);
 }
 $dry = isset($opts['dry-run']);
+if (!$dry) soCronYieldIfBusy('send-price-alerts');   // a real run yields to visitors when the server is busy or short of memory; --help and --dry-run always answer (inc/server-load.php)
 $limit = max(1, min(500, (int) ($opts['limit'] ?? 60)));
 $pauseMs = max(0, min(10000, (int) ($opts['pause-ms'] ?? 1000)));
 $maxEvents = max(1, min(400, (int) ($opts['max-events'] ?? 100)));
