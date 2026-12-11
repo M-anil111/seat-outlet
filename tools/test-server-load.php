@@ -39,6 +39,26 @@ slCheck('there is at least one core', soCpuCores() >= 1, true);
 $l = function_exists('sys_getloadavg') ? sys_getloadavg() : false;
 slCheck('with no argument it reads the real load without failing', is_bool(soServerBusy()), true);
 
+// Memory: free memory below SO_BG_MIN_FREE_PERCENT (default 12) of what the account may use also means busy (the database was being restarted
+// by the server when memory ran short, which a CPU load figure never shows).
+$mi = "MemTotal:       8000000 kB\nMemFree:         100000 kB\nMemAvailable:   4000000 kB\n";
+slCheck('memory: host figure 50% free', soMemoryFreeFraction($mi, null, null) !== null && abs(soMemoryFreeFraction($mi, 0, 0) - 0.5) < 0.001, true);
+slCheck('memory: the container figure wins when it is tighter', abs(soMemoryFreeFraction($mi, 900, 1000) - 0.1) < 0.001, true);
+slCheck('memory: the host figure wins when it is tighter', abs(soMemoryFreeFraction($mi, 100, 1000) - 0.5) < 0.001, true);
+slCheck('memory: no limit in the container is ignored', abs(soMemoryFreeFraction($mi, 5, PHP_INT_MAX) - 0.5) < 0.001, true);
+slCheck('memory: an unreadable meminfo is not a figure', soMemoryFreeFraction('garbage', 0, 0), null);
+slCheck('memory: 20% free is fine at the default', soMemoryTight(0.20, 12.0), false);
+slCheck('memory: 8% free is tight at the default', soMemoryTight(0.08, 12.0), true);
+slCheck('memory: exactly at the limit is not tight', soMemoryTight(0.12, 12.0), false);
+slCheck('memory: no figure means not tight (nothing changes where it cannot be read)', soMemoryTight(null, 12.0) === (soMemoryFreeFraction() !== null && soMemoryFreeFraction() * 100 < 12.0), true);
+slCheck('memory: a limit of 0 turns the check off', soMemoryTight(0.01, 0.0), false);
+putenv('SO_BG_MIN_FREE_PERCENT=101');
+slCheck('memory: the environment limit is read (always tight above 100)', soServerBusy(), true);
+putenv('SO_BG_MIN_FREE_PERCENT=not-a-number');
+slCheck('memory: a bad environment value falls back to the default', is_bool(soServerBusy()), true);
+putenv('SO_BG_MIN_FREE_PERCENT');
+slCheck('memory: a test that passes a load is not changed by the machine memory', soServerBusy(0.1, 4, 0.0), false);
+
 // Heartbeat.
 @unlink($root . '/cache/zq_test.cron');
 slCheck('no heartbeat: not recently ran', soCronRecentlyRan('zq_test', 60), false);
@@ -50,7 +70,7 @@ slCheck('an old heartbeat does not count', soCronRecentlyRan('zq_test', 60), fal
 
 // The wiring: each cron yields when busy (run for real with a limit nothing can stay under: they exit at once, with no network), the
 // web-triggered workers check both, and the heartbeats are written by the crons whose workers they silence.
-foreach (['warm-listings', 'warm-event-details', 'resolve-images', 'warm-snapshots'] as $job) {
+foreach (['warm-listings', 'warm-event-details', 'resolve-images', 'warm-snapshots', 'home-events', 'home-categories', 'home-venues', 'home-top-performers', 'indexnow', 'resolve-counties', 'send-alerts', 'send-price-alerts', 'build-search-vocab'] as $job) {
     $out = []; $rc = 0;
     exec('SO_BG_MAX_LOAD=-1 php ' . escapeshellarg($root . '/cron/' . $job . '.php') . ' 2>&1', $out, $rc);
     $text = implode("\n", $out);

@@ -13,6 +13,7 @@ require_once __DIR__ . '/../inc/cron-report.php'; soCronWatch('indexnow');   // 
  * hourly) and the internal links on artist, venue and city pages. Schedule: every 30 minutes.
  */
 require_once __DIR__ . '/../functions.php';
+soCronYieldIfBusy('indexnow');   // background work yields to visitors when the server is busy or short of memory (inc/server-load.php)
 
 $opts = getopt('', ['dry-run', 'help']);
 if (isset($opts['help'])) { echo "Usage: php cron/indexnow.php [--dry-run]\n"; exit(0); }

@@ -14,6 +14,7 @@ require_once __DIR__ . '/../inc/cron-report.php'; soCronWatch('send-alerts');   
  * accepted by the mail server. Schedule: once a day (see CONTRIBUTING.md).
  */
 require_once __DIR__ . '/../functions.php';
+soCronYieldIfBusy('send-alerts');   // background work yields to visitors when the server is busy or short of memory (inc/server-load.php)
 require_once __DIR__ . '/../inc/leads-core.php';
 require_once __DIR__ . '/../inc/lead-mail.php';
 

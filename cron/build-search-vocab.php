@@ -9,6 +9,7 @@ require_once __DIR__ . '/../inc/cron-report.php'; soCronWatch('build-search-voca
  *   php cron/build-search-vocab.php
  */
 require_once __DIR__ . '/../functions.php';
+soCronYieldIfBusy('build-search-vocab');   // background work yields to visitors when the server is busy or short of memory (inc/server-load.php)
 require_once __DIR__ . '/../inc/smart.php';
 
 $t0 = microtime(true);

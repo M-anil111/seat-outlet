@@ -21,11 +21,47 @@ function soCpuCores(): int {
     return $n = max(1, $found);
 }
 
+/**
+ * Free memory as a fraction (0 to 1) of what this account may use, or null when it cannot be read. The smaller of the host figure
+ * (/proc/meminfo: MemAvailable over MemTotal) and the container figure (cgroup v2 memory.current over memory.max, or v1 usage over limit),
+ * because a container is killed at its own limit even when the host has memory left. Only reads two small files.
+ * @param string|null $meminfo text of /proc/meminfo (tests); @param int|null $cgCurrent bytes in use (tests); @param int|null $cgMax byte limit (tests)
+ */
+function soMemoryFreeFraction(?string $meminfo = null, ?int $cgCurrent = null, ?int $cgMax = null): ?float {
+    $fractions = [];
+    $mi = $meminfo ?? (is_readable('/proc/meminfo') ? @file_get_contents('/proc/meminfo') : false);
+    if (is_string($mi) && preg_match('/^MemTotal:\s+(\d+)\s*kB/m', $mi, $t) && preg_match('/^MemAvailable:\s+(\d+)\s*kB/m', $mi, $a) && (int) $t[1] > 0) {
+        $fractions[] = min(1.0, (int) $a[1] / (int) $t[1]);
+    }
+    if ($cgCurrent === null || $cgMax === null) {
+        $cgCurrent = null; $cgMax = null;
+        foreach ([['/sys/fs/cgroup/memory.current', '/sys/fs/cgroup/memory.max'], ['/sys/fs/cgroup/memory/memory.usage_in_bytes', '/sys/fs/cgroup/memory/memory.limit_in_bytes']] as [$cur, $max]) {
+            if (!is_readable($cur) || !is_readable($max)) continue;
+            $c = trim((string) @file_get_contents($cur)); $m = trim((string) @file_get_contents($max));
+            if (ctype_digit($c) && ctype_digit($m)) { $cgCurrent = (int) $c; $cgMax = (int) $m; break; }   // "max" (no limit) is not a number: skipped
+        }
+    }
+    // A limit near the 64-bit maximum means "no limit" on cgroup v1.
+    if ($cgCurrent !== null && $cgMax !== null && $cgMax > 0 && $cgMax < (1 << 60)) {
+        $fractions[] = max(0.0, min(1.0, 1 - $cgCurrent / $cgMax));
+    }
+    return $fractions ? min($fractions) : null;
+}
+
+/** True when free memory is below SO_BG_MIN_FREE_PERCENT (default 12) of what the account may use. False when memory cannot be read. */
+function soMemoryTight(?float $freeFraction = null, ?float $minPercent = null): bool {
+    if ($minPercent === null) { $env = getenv('SO_BG_MIN_FREE_PERCENT'); $minPercent = $env !== false && is_numeric($env) ? (float) $env : 12.0; }
+    if ($minPercent <= 0) return false;   // 0 turns the memory check off
+    if ($freeFraction === null) $freeFraction = soMemoryFreeFraction();
+    return $freeFraction !== null && $freeFraction * 100 < $minPercent;
+}
+
 /** @param float|null $load the one-minute load average (tests); @param int|null $cores CPU cores (tests); @param float|null $limit absolute limit (tests) */
 function soServerBusy(?float $load = null, ?int $cores = null, ?float $limit = null): bool {
     if ($limit === null) { $env = getenv('SO_BG_MAX_LOAD'); $limit = $env !== false && is_numeric($env) ? (float) $env : 0.0; }
     if ($limit < 0) return true;   // SO_BG_MAX_LOAD=-1 pauses the jobs that ask (and makes the tests independent of the real load)
     if ($load === null) {
+        if (soMemoryTight()) return true;   // the real server only (a test that passes a load is not affected by the machine it runs on)
         $l = function_exists('sys_getloadavg') ? @sys_getloadavg() : false;
         if (!is_array($l) || !isset($l[0])) return false;
         $load = (float) $l[0];
@@ -38,7 +74,8 @@ function soServerBusy(?float $load = null, ?int $cores = null, ?float $limit = n
 function soCronYieldIfBusy(string $job): void {
     if (soServerBusy()) {
         $l = function_exists('sys_getloadavg') ? @sys_getloadavg() : [0];
-        echo $job . ': the server is busy (load ' . round((float) ($l[0] ?? 0), 2) . '), skipping this run; the next run will do the work.' . "\n";
+        $mem = soMemoryFreeFraction();
+        echo $job . ': the server is busy (load ' . round((float) ($l[0] ?? 0), 2) . ($mem !== null ? ', ' . round($mem * 100) . '% memory free' : '') . '), skipping this run; the next run will do the work.' . "\n";
         exit(0);
     }
 }
