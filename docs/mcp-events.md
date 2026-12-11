@@ -9,7 +9,7 @@ A read-only MCP server (Streamable HTTP) so ChatGPT apps and Claude connectors c
 | `search_events` | at least one of `query` (words from the event or venue name; artist and team names are usually in the event name, and the performers list is deliberately not searched because that is the heaviest possible query), `city`, `state`, `category` (concerts, sports, theater, festivals); optional `date_from`, `date_to`, `max_price`, `limit` | up to 10 upcoming events with tickets, soonest first: name, local start, venue, city, state, lowest listed price with the date of the catalog copy (shown only when the catalog says the price is USD), event page link |
 | `get_event` | `event_id` from a search | the same fields for one event |
 
-Every tool carries a title and read-only annotations (`readOnlyHint: true`, `destructiveHint: false`), which Claude's directory requires. Event text from the catalog is stripped of markup and control characters and the tool description tells the assistant it is data, not instructions.
+Every tool carries a title and explicit annotations (`readOnlyHint: true`, `destructiveHint: false`, `openWorldHint: false`). Claude's directory requires the title and the read-only or destructive annotation; ChatGPT also requires the explicit `openWorldHint` boolean. Event text from the catalog is stripped of markup and control characters and the tool description tells the assistant it is data, not instructions.
 
 ## Why it cannot hurt the site
 
@@ -37,9 +37,26 @@ The address is `https://<host>/mcp` (the vhost's `@ext` rewrite serves it as `mc
 
 ## Listing it (owner)
 
-- **Claude:** submit at claude.ai/directory/manage ("MCP connector"; any paid Claude plan; no authentication is the documented option for public data). Test it first as a custom connector and call each tool from a conversation. The portal asks for a documentation URL, privacy policy URL, support contact and an icon. Reviewer criteria: <https://claude.com/docs/connectors/building/review-criteria>.
-- **ChatGPT:** build and test it as an app with OpenAI's Apps SDK in developer mode. The submission steps were not verified for this document; check OpenAI's current developer documentation before promising a date.
-- **Ticket sales through the chat itself** (OpenAI's Instant Checkout and the Agentic Commerce Protocol) is a separate programme, not part of this server. Eligibility for a ticket marketplace is unconfirmed.
+Checked against the vendors' own pages on 11 Dec 2026. Re-read them before submitting, because both change.
+
+### Claude directory (<https://claude.com/docs/connectors/building/submission>)
+
+- Submit at claude.ai/directory/manage, choose "MCP connector". Any paid Claude plan can submit (on Team and Enterprise an Owner submits).
+- Needs an `https://` server URL (`https://www.seatoutlet.com/mcp`), no sign-in (the documented option for public data), a `title` and `readOnlyHint` or `destructiveHint` on every tool (done), and a custom-connector test of every tool from a Claude conversation.
+- The portal asks for: server name (up to 100 characters), one-liner (200), description (2,000), one to five categories, documentation URL, privacy policy URL (`/privacy-policy`), support contact, icon, listing slug (permanent), use cases, company name and site, a primary contact, and a data-handling answer. That answer asks whether the data is the submitter's own, proxied from a partner with permission, or a third party's. Ticket data comes from TicketNetwork, so the written permission matters here.
+- After an automated policy scan the default outcome is a "Community" listing with no further action; some submissions also get a person's review. Escalations: mcp-review@anthropic.com.
+
+### ChatGPT directory (<https://developers.openai.com/plugins/deploy/submission> and the plugin guidelines)
+
+- Submission is a plugin ZIP containing the remote server entry in `mcp.json` (the Agent Plugins format; `.mcp.json` is the Codex format) (stable public HTTPS URL, `extensions["com.openai"].auth.type` set to `"none"`) plus `plugin.json` (name, description, example prompts, support contact, privacy policy URL, review test cases). An organization owner (or a member with Apps Management Write) submits, and the developer identity must be verified in the OpenAI platform settings.
+- Domain verification: the portal shows a token. It must be served as plain text at `https://www.seatoutlet.com/.well-known/openai-apps-challenge` (the vhost already allows `/.well-known/`). Add the file `.well-known/openai-apps-challenge` containing only that token, through a normal pull request.
+- Every tool needs explicit `readOnlyHint`, `destructiveHint` and `openWorldHint` booleans (done). The plugin's subtitle and description must not advertise pricing, free trials, discounts or promotions or compare with other products. Tool names and descriptions must not be promotional or comparative and must not tell the model to prefer this app; explaining that listed prices come from a dated catalog copy is fine.
+- **Commerce risk, unresolved.** The guidelines say plugins may conduct commerce only for physical goods and must not link directly to a checkout page. This app links to Seat Outlet's own event pages (external checkout on our domain is the required approach) and never to checkout, but event tickets are not physical goods, so reviewers may reject it or ask for changes. Nobody outside OpenAI can answer this; the review result is the answer. Do not promise a ChatGPT listing date.
+- Required before submitting either directory: a support email address and the written TicketNetwork permission below.
+
+### Not part of this server
+
+Ticket sales inside the chat itself (OpenAI's Instant Checkout and the Agentic Commerce Protocol) is a separate programme. The ChatGPT guidelines say it is currently open only to select marketplace partners. Eligibility for a ticket marketplace is unconfirmed.
 
 ## Open questions
 
