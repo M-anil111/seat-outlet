@@ -21,6 +21,68 @@ function soCpuCores(): int {
     return $n = max(1, $found);
 }
 
+/**
+ * Memory in use and the limit of the cgroup this process runs in, as [bytes in use, byte limit], or null when there is no limit to read.
+ * Reads the process's own cgroup (/proc/self/cgroup) and walks up to the first level that has a numeric limit, so a service or container
+ * limit is found even when the hierarchy root is shared. Reclaimable file cache (inactive_file) is not counted as used: the kernel gives
+ * it back on demand, and counting it would make a busy-but-healthy server look short of memory. Reads a few small files, no commands.
+ * @return array{0:int,1:int}|null
+ */
+function soCgroupMemory(string $root = '/sys/fs/cgroup', ?string $procCgroup = null): ?array {
+    $proc = $procCgroup ?? (is_readable('/proc/self/cgroup') ? (string) @file_get_contents('/proc/self/cgroup') : '');
+    $read = function (string $file): ?string { return is_readable($file) ? trim((string) @file_get_contents($file)) : null; };
+    $stat = function (string $file, string $key) use ($read): int {
+        $t = $read($file);
+        return $t !== null && preg_match('/^' . preg_quote($key, '/') . '\s+(\d+)/m', $t, $m) ? (int) $m[1] : 0;
+    };
+    $variants = [   // [line pattern, base folder, usage file, limit file, stat file, cache key]
+        ['/^0::(.*)$/m', $root, 'memory.current', 'memory.max', 'memory.stat', 'inactive_file'],
+        ['/^\d+:[^:]*\bmemory\b[^:]*:(.*)$/m', $root . '/memory', 'memory.usage_in_bytes', 'memory.limit_in_bytes', 'memory.stat', 'total_inactive_file'],
+    ];
+    foreach ($variants as [$pattern, $base, $usageFile, $limitFile, $statFile, $cacheKey]) {
+        $path = preg_match($pattern, $proc, $m) ? '/' . trim($m[1], "/ \t\r") : '/';
+        $parts = array_values(array_filter(explode('/', $path), static fn ($x) => $x !== '' && $x !== '..' && $x !== '.'));
+        for ($depth = count($parts); $depth >= 0; $depth--) {
+            $dir = rtrim($base . '/' . implode('/', array_slice($parts, 0, $depth)), '/');
+            $limit = $read($dir . '/' . $limitFile); $usage = $read($dir . '/' . $usageFile);
+            if ($limit !== null && $usage !== null && ctype_digit($limit) && ctype_digit($usage) && (int) $limit > 0 && (int) $limit < (1 << 60)) {
+                return [max(0, (int) $usage - $stat($dir . '/' . $statFile, $cacheKey)), (int) $limit];
+            }
+        }
+    }
+    return null;
+}
+
+/**
+ * Free memory as a fraction (0 to 1) of what this account may use, or null when it cannot be read. The smaller of the host figure
+ * (/proc/meminfo: MemAvailable over MemTotal) and the container figure (cgroup v2 memory.current over memory.max, or v1 usage over limit),
+ * because a container is killed at its own limit even when the host has memory left (see soCgroupMemory()). Only reads a few small files.
+ * @param string|null $meminfo text of /proc/meminfo (tests); @param int|null $cgCurrent bytes in use (tests); @param int|null $cgMax byte limit (tests)
+ */
+function soMemoryFreeFraction(?string $meminfo = null, ?int $cgCurrent = null, ?int $cgMax = null): ?float {
+    $fractions = [];
+    $mi = $meminfo ?? (is_readable('/proc/meminfo') ? @file_get_contents('/proc/meminfo') : false);
+    if (is_string($mi) && preg_match('/^MemTotal:\s+(\d+)\s*kB/m', $mi, $t) && preg_match('/^MemAvailable:\s+(\d+)\s*kB/m', $mi, $a) && (int) $t[1] > 0) {
+        $fractions[] = min(1.0, (int) $a[1] / (int) $t[1]);
+    }
+    if ($cgCurrent === null || $cgMax === null) {
+        [$cgCurrent, $cgMax] = soCgroupMemory() ?? [null, null];
+    }
+    // A limit near the 64-bit maximum means "no limit" on cgroup v1.
+    if ($cgCurrent !== null && $cgMax !== null && $cgMax > 0 && $cgMax < (1 << 60)) {
+        $fractions[] = max(0.0, min(1.0, 1 - $cgCurrent / $cgMax));
+    }
+    return $fractions ? min($fractions) : null;
+}
+
+/** True when free memory is below SO_BG_MIN_FREE_PERCENT (default 12) of what the account may use. False when memory cannot be read. */
+function soMemoryTight(?float $freeFraction = null, ?float $minPercent = null): bool {
+    if ($minPercent === null) { $env = getenv('SO_BG_MIN_FREE_PERCENT'); $minPercent = $env !== false && is_numeric($env) ? (float) $env : 12.0; }
+    if ($minPercent <= 0) return false;   // 0 turns the memory check off
+    if ($freeFraction === null) $freeFraction = soMemoryFreeFraction();
+    return $freeFraction !== null && $freeFraction * 100 < $minPercent;
+}
+
 /** @param float|null $load the one-minute load average (tests); @param int|null $cores CPU cores (tests); @param float|null $limit absolute limit (tests) */
 function soServerBusy(?float $load = null, ?int $cores = null, ?float $limit = null): bool {
     if ($limit === null) { $env = getenv('SO_BG_MAX_LOAD'); $limit = $env !== false && is_numeric($env) ? (float) $env : 0.0; }
@@ -34,11 +96,23 @@ function soServerBusy(?float $load = null, ?int $cores = null, ?float $limit = n
     return $load > $max;
 }
 
-/** The cron scripts: stop quietly (exit 0, so no failure mail) when the server is busy. */
+/**
+ * True when scheduled background work should skip its turn: the CPU is busy (soServerBusy) or memory is short (soMemoryTight). Used by the
+ * crons only. The web-triggered refreshes (top performers, images, sitemap) keep the CPU-only rule: a visitor starts them, they are small, and
+ * a long memory squeeze must not let their data go stale.
+ */
+function soBackgroundShouldYield(): bool {
+    return soServerBusy() || soMemoryTight();
+}
+
+/** The cron scripts: stop quietly (exit 0, so no failure mail) when the server is busy or short of memory. */
 function soCronYieldIfBusy(string $job): void {
-    if (soServerBusy()) {
+    $cpuBusy = soServerBusy();
+    if ($cpuBusy || soMemoryTight()) {
         $l = function_exists('sys_getloadavg') ? @sys_getloadavg() : [0];
-        echo $job . ': the server is busy (load ' . round((float) ($l[0] ?? 0), 2) . '), skipping this run; the next run will do the work.' . "\n";
+        $mem = soMemoryFreeFraction();
+        $why = $cpuBusy ? 'the server is busy (load ' . round((float) ($l[0] ?? 0), 2) . ')' : 'the server is short of memory (' . ($mem !== null ? round($mem * 100) : '?') . '% free)';
+        echo $job . ': ' . $why . ', skipping this run; the next run will do the work.' . "\n";
         exit(0);
     }
 }

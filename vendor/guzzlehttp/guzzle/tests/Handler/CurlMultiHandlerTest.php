@@ -13,6 +13,7 @@ use GuzzleHttp\Handler\EasyHandle;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Multiplexing;
 use GuzzleHttp\Promise as P;
+use GuzzleHttp\Psr7;
 use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\RequestOptions;
@@ -123,7 +124,7 @@ class CurlMultiHandlerTest extends TestCase
         $response = $immediate->wait();
 
         self::assertSame(200, $response->getStatusCode());
-        self::assertTrue(P\Is::pending($delayed));
+        self::assertTrue(P\State::isPending($delayed));
 
         $delayed->cancel();
     }
@@ -141,7 +142,7 @@ class CurlMultiHandlerTest extends TestCase
         $response = $immediate->wait();
 
         self::assertSame(200, $response->getStatusCode());
-        self::assertTrue(P\Is::pending($delayed));
+        self::assertTrue(P\State::isPending($delayed));
 
         $delayed->cancel();
     }
@@ -179,7 +180,7 @@ class CurlMultiHandlerTest extends TestCase
 
         self::assertSame(200, $response->getStatusCode());
         self::assertInstanceOf(P\PromiseInterface::class, $spawned);
-        self::assertTrue(P\Is::pending($spawned));
+        self::assertTrue(P\State::isPending($spawned));
 
         $spawned->cancel();
     }
@@ -205,7 +206,7 @@ class CurlMultiHandlerTest extends TestCase
 
             self::assertSame(200, $response->getStatusCode());
             self::assertLessThan(2.5, $elapsed, 'The synchronous wait blocked on an unrelated transfer after the target had completed.');
-            self::assertTrue(P\Is::pending($sibling));
+            self::assertTrue(P\State::isPending($sibling));
         } finally {
             $sibling->cancel();
             Server::flush();
@@ -236,12 +237,128 @@ class CurlMultiHandlerTest extends TestCase
             }
 
             self::assertLessThan(2.5, $elapsed, 'The synchronous wait selected for an unrelated transfer after the target had been canceled.');
-            self::assertTrue(P\Is::rejected($target));
+            self::assertTrue(P\State::isRejected($target));
             self::assertSame(1, self::readMultiProperty($handler, 'active'));
-            self::assertTrue(P\Is::pending($sibling));
+            self::assertTrue(P\State::isPending($sibling));
         } finally {
             $sibling->cancel();
             Server::flush();
+        }
+    }
+
+    public function testSynchronousWaitInterruptedByThrowableCancelsTheTransfer(): void
+    {
+        Server::flush();
+
+        $handler = new CurlMultiHandler();
+        $target = $handler(new Request('GET', Server::$url.'guzzle-server/read-timeout'), []);
+        $failure = new \RuntimeException('Interrupted.');
+
+        try {
+            self::driveUntilActiveTransferCount($handler, 1);
+
+            P\Utils::queue()->add(static function () use ($failure): void {
+                throw $failure;
+            });
+
+            try {
+                $target->wait();
+                self::fail('Expected the interrupting throwable.');
+            } catch (\RuntimeException $e) {
+                self::assertSame($failure, $e);
+            }
+
+            self::assertTrue(P\State::isRejected($target));
+            self::assertSame([], self::readMultiProperty($handler, 'handles'));
+        } finally {
+            Server::flush();
+        }
+    }
+
+    public function testSynchronousWaitInterruptedByThrowableNeverSendsADelayedRequest(): void
+    {
+        Server::flush();
+        Server::enqueue([new Response(200)]);
+
+        $handler = new CurlMultiHandler();
+        $target = $handler(new Request('GET', Server::$url), ['delay' => 100]);
+
+        P\Utils::queue()->add(static function (): void {
+            throw new \RuntimeException('Interrupted.');
+        });
+
+        try {
+            try {
+                $target->wait();
+                self::fail('Expected the interrupting throwable.');
+            } catch (\RuntimeException $e) {
+            }
+
+            $handler->execute();
+
+            self::assertSame([], Server::received());
+        } finally {
+            Server::flush();
+        }
+    }
+
+    public function testSynchronousWaitInterruptedByProgressCallbackLeavesHandlerUsable(): void
+    {
+        Server::flush();
+        Server::enqueue([new Response(200)]);
+
+        $handler = new CurlMultiHandler();
+        $target = $handler(new Request('GET', Server::$url.'guzzle-server/read-timeout'), [
+            'progress' => static function (): void {
+                throw new \RuntimeException('Progress failure.');
+            },
+        ]);
+
+        try {
+            try {
+                $target->wait();
+                self::fail('Expected the progress failure.');
+            } catch (\RuntimeException $e) {
+                self::assertSame('Progress failure.', $e->getMessage());
+            }
+
+            self::assertSame(200, $handler(new Request('GET', Server::$url), [])->wait()->getStatusCode());
+        } finally {
+            Server::flush();
+        }
+    }
+
+    public function testOpensNewConnectionAfterStreamingBodyEndsBeforeDeclaredContentLength(): void
+    {
+        $server = \stream_socket_server('tcp://127.0.0.1:0');
+        $url = 'http://'.\stream_socket_get_name($server, false);
+        $handler = new CurlMultiHandler(['select_timeout' => 0.01]);
+        $accept = static function () use ($server, $handler) {
+            $deadline = \microtime(true) + 5;
+            do {
+                $handler->tick();
+                $connection = @\stream_socket_accept($server, 0);
+            } while ($connection === false && \microtime(true) < $deadline);
+
+            return $connection;
+        };
+
+        $upload = $handler(new Request('PUT', $url, ['Content-Length' => '1000000'], 'short'), []);
+        // The server answers before it has the body and keeps the connection.
+        $first = $accept();
+        self::assertNotFalse($first);
+        \fwrite($first, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+        $upload->wait(false);
+
+        $next = $handler(new Request('GET', $url), []);
+
+        try {
+            $second = $accept();
+            self::assertNotFalse($second, 'The next request was sent on the connection that still waits for the upload.');
+            \fwrite($second, "HTTP/1.1 204 No Content\r\n\r\n");
+            self::assertSame(204, $next->wait()->getStatusCode());
+        } finally {
+            $next->cancel();
         }
     }
 
@@ -268,7 +385,7 @@ class CurlMultiHandlerTest extends TestCase
 
             self::assertSame(200, $response->getStatusCode());
             self::assertLessThan(2.5, $elapsed, 'The delayed synchronous target waited for an unrelated transfer before attaching.');
-            self::assertTrue(P\Is::pending($sibling));
+            self::assertTrue(P\State::isPending($sibling));
         } finally {
             $sibling->cancel();
             Server::flush();
@@ -291,15 +408,15 @@ class CurlMultiHandlerTest extends TestCase
 
             $start = \microtime(true);
             $deadline = $start + 10;
-            while (P\Is::pending($delayed) && \microtime(true) < $deadline) {
+            while (P\State::isPending($delayed) && \microtime(true) < $deadline) {
                 $handler->tick();
             }
             $elapsed = \microtime(true) - $start;
 
-            self::assertTrue(P\Is::fulfilled($delayed));
+            self::assertTrue(P\State::isFulfilled($delayed));
             self::assertSame(200, $delayed->wait()->getStatusCode());
             self::assertLessThan(2.5, $elapsed, 'The delayed request waited for an unrelated transfer before attaching.');
-            self::assertTrue(P\Is::pending($sibling));
+            self::assertTrue(P\State::isPending($sibling));
         } finally {
             $sibling->cancel();
             Server::flush();
@@ -327,7 +444,7 @@ class CurlMultiHandlerTest extends TestCase
             $handler->execute();
             $elapsed = \microtime(true) - $start;
 
-            self::assertTrue(P\Is::fulfilled($delayed));
+            self::assertTrue(P\State::isFulfilled($delayed));
             self::assertLessThan(2.5, $elapsed, 'The delayed request waited for an unrelated transfer while executing.');
         } finally {
             $sibling->cancel();
@@ -354,7 +471,7 @@ class CurlMultiHandlerTest extends TestCase
 
         $promise->cancel();
 
-        self::assertTrue(P\Is::rejected($promise));
+        self::assertTrue(P\State::isRejected($promise));
         self::assertArrayHasKey($id, self::readMultiProperty($handler, 'handles'));
     }
 
@@ -386,7 +503,7 @@ class CurlMultiHandlerTest extends TestCase
 
         $handles = self::readMultiProperty($handler, 'handles');
         self::assertArrayHasKey($id, $handles);
-        self::assertTrue(P\Is::pending($handles[$id]['deferred']));
+        self::assertTrue(P\State::isPending($handles[$id]['deferred']));
     }
 
     public function testSynchronousWaitOnRemovedTransferRejectsWithAnAttributableError(): void
@@ -527,7 +644,7 @@ class CurlMultiHandlerTest extends TestCase
             }
 
             self::assertLessThan(2.5, $elapsed, 'The wait selected on the quiescent target before running the sibling completion continuation.');
-            self::assertTrue(P\Is::fulfilled($sibling));
+            self::assertTrue(P\State::isFulfilled($sibling));
         } finally {
             $target->cancel();
             Server::flush();
@@ -552,13 +669,13 @@ class CurlMultiHandlerTest extends TestCase
 
         try {
             $deadline = \microtime(true) + 5;
-            while (P\Is::pending($original) && \microtime(true) < $deadline) {
+            while (P\State::isPending($original) && \microtime(true) < $deadline) {
                 $handler->tick();
             }
 
-            self::assertTrue(P\Is::rejected($original));
+            self::assertTrue(P\State::isRejected($original));
             self::assertInstanceOf(P\PromiseInterface::class, $spawned);
-            self::assertTrue(P\Is::pending($spawned));
+            self::assertTrue(P\State::isPending($spawned));
         } finally {
             if ($spawned !== null) {
                 $spawned->cancel();
@@ -606,7 +723,7 @@ class CurlMultiHandlerTest extends TestCase
         $start = \microtime(true);
         $handler->execute();
 
-        self::assertTrue(P\Is::rejected($delayed));
+        self::assertTrue(P\State::isRejected($delayed));
         self::assertLessThan(2.5, \microtime(true) - $start, 'execute() slept over a queued cancellation.');
     }
 
@@ -801,7 +918,7 @@ class CurlMultiHandlerTest extends TestCase
 
         $handler->tick();
 
-        self::assertTrue(P\Is::rejected($promise));
+        self::assertTrue(P\State::isRejected($promise));
         self::assertSame([], self::readMultiProperty($handler, 'handles'));
         self::assertSame([], self::readMultiProperty($handler, 'delays'));
         self::assertFalse(self::multiHandleIsInitialized($handler), 'The tick must not recreate the just-failed multi handle.');
@@ -832,8 +949,8 @@ class CurlMultiHandlerTest extends TestCase
 
         $handler->tick();
 
-        self::assertTrue(P\Is::rejected($due));
-        self::assertTrue(P\Is::pending($pending));
+        self::assertTrue(P\State::isRejected($due));
+        self::assertTrue(P\State::isPending($pending));
 
         $handles = self::readMultiProperty($handler, 'handles');
         self::assertCount(1, $handles);
@@ -1391,7 +1508,7 @@ class CurlMultiHandlerTest extends TestCase
         yield 'proxy auth' => ['CURLOPT_PROXYAUTH', 1];
         yield 'follow location' => ['CURLOPT_FOLLOWLOCATION', true];
         yield 'http header' => ['CURLOPT_HTTPHEADER', ['X-Foo: bar']];
-        yield 'alt svc' => ['CURLOPT_ALTSVC', 'altsvc-cache.txt'];
+        yield 'alt svc' => ['CURLOPT_ALTSVC', ''];
         yield 'alt svc ctrl' => ['CURLOPT_ALTSVC_CTRL', 8];
         yield 'proxy type' => ['CURLOPT_PROXYTYPE', 3];
     }
@@ -1865,6 +1982,97 @@ class CurlMultiHandlerTest extends TestCase
         self::assertFalse($hasMultiHandle($handler));
     }
 
+    /**
+     * @dataProvider transferDroppedByDestructorProvider
+     */
+    public function testWaitAfterDestructorRejectsWithAnAttributableError(array $options): void
+    {
+        $handler = new CurlMultiHandler();
+        $request = new Request('GET', Server::$url);
+        $promise = $handler($request, $options);
+
+        $handles = self::readMultiProperty($handler, 'handles');
+        self::assertCount(1, $handles);
+        $id = (int) \key($handles);
+
+        $handler->__destruct();
+
+        // Checked first because waiting on a tracked transfer may never return.
+        self::assertSame([], self::readMultiProperty($handler, 'handles'));
+        self::assertSame([], self::readMultiProperty($handler, 'delays'));
+
+        try {
+            $promise->wait();
+            self::fail('Expected waiting on the dropped transfer to reject.');
+        } catch (RequestException $e) {
+            self::assertSame(\sprintf('Waiting on cURL multi handler transfer %d cannot make progress (its entry was removed without settling).', $id), $e->getMessage());
+            self::assertSame($request, $e->getRequest());
+        }
+    }
+
+    public static function transferDroppedByDestructorProvider(): iterable
+    {
+        yield 'attached' => [[]];
+        yield 'delayed' => [['delay' => 10000]];
+    }
+
+    public function testDestructorClosesMultiHandleUnderNativeOperationGuard(): void
+    {
+        Server::flush();
+        Server::enqueue([
+            new Response(200, ['Content-Length' => '1048576'], \str_repeat('x', 1048576)),
+        ]);
+
+        $handler = new CurlMultiHandler(['select_timeout' => 0]);
+        $delayed = null;
+        $started = false;
+        $destroying = false;
+        $depthDuringClose = null;
+        $deferredDuringClose = null;
+
+        $handler(new Request('GET', Server::$url), [
+            'timeout' => 5,
+            'progress' => static function () use ($handler, &$delayed, &$started, &$destroying, &$depthDuringClose, &$deferredDuringClose): void {
+                $started = true;
+
+                if ($destroying && $depthDuringClose === null) {
+                    $depthDuringClose = self::readMultiProperty($handler, 'multiExecDepth');
+                    $delayed->cancel();
+                    $deferredDuringClose = self::readMultiProperty($handler, 'deferredCancels');
+                }
+            },
+        ]);
+
+        // Never attached, so cancelling it is harmless even without the guard.
+        $delayed = $handler(new Request('GET', Server::$url), ['delay' => 10000]);
+
+        try {
+            $deadline = \microtime(true) + 5;
+            while (!$started) {
+                if (\microtime(true) >= $deadline) {
+                    self::fail('Timed out waiting for the transfer to start.');
+                }
+
+                $handler->tick();
+            }
+
+            $destroying = true;
+            $handler->__destruct();
+            $destroying = false;
+
+            if ($depthDuringClose === null) {
+                self::markTestSkipped('libcurl did not run a final progress update on closing the multi handle.');
+            }
+
+            self::assertSame(1, $depthDuringClose, 'Closing the multi handle must run under the native operation guard.');
+            self::assertCount(1, $deferredDuringClose, 'A cancel made during the close must be deferred.');
+            self::assertSame(0, self::readMultiProperty($handler, 'multiExecDepth'));
+            self::assertSame([], self::readMultiProperty($handler, 'deferredCancels'), 'A cancel deferred during the close must be dropped.');
+        } finally {
+            Server::flush();
+        }
+    }
+
     public function testCanCancel()
     {
         Server::flush();
@@ -1879,8 +2087,23 @@ class CurlMultiHandlerTest extends TestCase
         }
 
         foreach ($responses as $r) {
-            self::assertTrue(P\Is::rejected($r));
+            self::assertTrue(P\State::isRejected($r));
         }
+    }
+
+    public function testRemovesCallbacksFromCancelledHandle(): void
+    {
+        $closed = false;
+        $body = Psr7\FnStream::decorate(Psr7\Utils::streamFor('test'), [
+            'close' => static function () use (&$closed): void {
+                $closed = true;
+            },
+        ]);
+        $a = new CurlMultiHandler();
+        $response = $a(new Request('PUT', Server::$url, [], $body), []);
+        $response->cancel();
+        unset($response, $body, $_SERVER['_curl']);
+        self::assertTrue($closed);
     }
 
     public function testCanCancelFromProgressCallback()
@@ -1915,7 +2138,7 @@ class CurlMultiHandlerTest extends TestCase
         try {
             $deadline = \microtime(true) + 5;
 
-            while (P\Is::pending($promise)) {
+            while (P\State::isPending($promise)) {
                 if (\microtime(true) >= $deadline) {
                     self::fail('Timed out waiting for cURL progress cancellation.');
                 }
@@ -1925,7 +2148,7 @@ class CurlMultiHandlerTest extends TestCase
 
             self::assertGreaterThan(0, $progressCalls);
             self::assertTrue($cancelled);
-            self::assertTrue(P\Is::rejected($promise));
+            self::assertTrue(P\State::isRejected($promise));
         } finally {
             if (\method_exists($handler, 'close')) {
                 $handler->close();
@@ -1943,7 +2166,7 @@ class CurlMultiHandlerTest extends TestCase
         $response = $a(new Request('GET', Server::$url), []);
         $response->wait();
         $response->cancel();
-        self::assertTrue(P\Is::fulfilled($response));
+        self::assertTrue(P\State::isFulfilled($response));
     }
 
     public function testDelaysConcurrently()
@@ -1972,11 +2195,11 @@ class CurlMultiHandlerTest extends TestCase
 
         try {
             $deadline = \microtime(true) + 5;
-            while (P\Is::pending($promise) && \microtime(true) < $deadline) {
+            while (P\State::isPending($promise) && \microtime(true) < $deadline) {
                 $handler->tick();
             }
 
-            self::assertTrue(P\Is::rejected($promise));
+            self::assertTrue(P\State::isRejected($promise));
 
             try {
                 $promise->wait();
@@ -2006,14 +2229,14 @@ class CurlMultiHandlerTest extends TestCase
 
         try {
             $deadline = \microtime(true) + 5;
-            while ((P\Is::pending($bad) || P\Is::pending($good)) && \microtime(true) < $deadline) {
+            while ((P\State::isPending($bad) || P\State::isPending($good)) && \microtime(true) < $deadline) {
                 $handler->tick();
             }
 
-            self::assertTrue(P\Is::fulfilled($good));
+            self::assertTrue(P\State::isFulfilled($good));
             self::assertSame(200, $good->wait()->getStatusCode());
 
-            self::assertTrue(P\Is::rejected($bad));
+            self::assertTrue(P\State::isRejected($bad));
             try {
                 $bad->wait();
                 self::fail('Expected RuntimeException');
@@ -2021,6 +2244,94 @@ class CurlMultiHandlerTest extends TestCase
                 self::assertSame($previous, $e);
             }
         } finally {
+            Server::flush();
+        }
+    }
+
+    public static function throwingCallbackProvider(): iterable
+    {
+        yield 'progress' => [static function (\Throwable $failure): array {
+            return [new Request('GET', Server::$url.'guzzle-server/read-timeout'), [
+                'progress' => static function () use ($failure): void {
+                    throw $failure;
+                },
+            ]];
+        }];
+
+        yield 'sink' => [static function (\Throwable $failure): array {
+            return [new Request('GET', Server::$url.'guzzle-server/read-timeout'), [
+                'sink' => Psr7\FnStream::decorate(Psr7\Utils::streamFor(), [
+                    'write' => static function () use ($failure): int {
+                        throw $failure;
+                    },
+                ]),
+            ]];
+        }];
+
+        yield 'request body' => [static function (\Throwable $failure): array {
+            $body = Psr7\FnStream::decorate(Psr7\Utils::streamFor(), [
+                'getSize' => static function (): ?int {
+                    return null;
+                },
+                'read' => static function () use ($failure): string {
+                    throw $failure;
+                },
+            ]);
+
+            // The server never answers a PUT to this path.
+            return [new Request('PUT', Server::$url.'guzzle-server/read-timeout', [], $body), []];
+        }];
+
+        yield 'request body with progress' => [static function (\Throwable $failure): array {
+            $body = Psr7\FnStream::decorate(Psr7\Utils::streamFor(), [
+                'getSize' => static function (): ?int {
+                    return null;
+                },
+                'read' => static function () use ($failure): string {
+                    throw $failure;
+                },
+            ]);
+
+            return [new Request('PUT', Server::$url.'guzzle-server/read-timeout', [], $body), [
+                'progress' => static function (): void {
+                },
+            ]];
+        }];
+    }
+
+    /**
+     * @dataProvider throwingCallbackProvider
+     */
+    public function testCallbackThrowRejectsOnlyItsOwnTransfer(callable $transfer)
+    {
+        Server::flush();
+        Server::enqueue([new Response(200, [], 'sibling')]);
+
+        $handler = new CurlMultiHandler(['select_timeout' => 0]);
+        $previous = new \Error('callback failed');
+        [$request, $options] = $transfer($previous);
+
+        $bad = $handler($request, $options);
+        $good = $handler(new Request('GET', Server::$url), []);
+
+        try {
+            $deadline = \microtime(true) + 5;
+            while ((P\State::isPending($bad) || P\State::isPending($good)) && \microtime(true) < $deadline) {
+                $handler->tick();
+            }
+
+            self::assertTrue(P\State::isFulfilled($good));
+            self::assertSame('sibling', (string) $good->wait()->getBody());
+
+            self::assertTrue(P\State::isRejected($bad));
+            try {
+                $bad->wait();
+                self::fail('Expected Error');
+            } catch (\Error $e) {
+                self::assertSame($previous, $e);
+            }
+        } finally {
+            $bad->cancel();
             Server::flush();
         }
     }
@@ -2045,11 +2356,11 @@ class CurlMultiHandlerTest extends TestCase
 
         try {
             $deadline = \microtime(true) + 5;
-            while (P\Is::pending($promise) && \microtime(true) < $deadline) {
+            while (P\State::isPending($promise) && \microtime(true) < $deadline) {
                 $handler->tick();
             }
 
-            self::assertTrue(P\Is::rejected($promise));
+            self::assertTrue(P\State::isRejected($promise));
             self::assertSame(['on_stats', 'release'], $events);
 
             foreach (['handles', 'delays'] as $map) {
@@ -2111,7 +2422,7 @@ class CurlMultiHandlerTest extends TestCase
 
         self::assertSame(200, $response->getStatusCode());
         self::assertInstanceOf(P\PromiseInterface::class, $nested);
-        self::assertTrue(P\Is::rejected($nested));
+        self::assertTrue(P\State::isRejected($nested));
         self::assertSame([], self::readMultiProperty($handler, 'deferredAdds'));
         self::assertSame([], self::readMultiProperty($handler, 'handles'));
 
@@ -2225,7 +2536,7 @@ class CurlMultiHandlerTest extends TestCase
             }
 
             self::assertSame([], self::readMultiProperty($handler, 'deferredCancels'), 'A cancel chained from a removal callback must be drained.');
-            self::assertTrue(P\Is::rejected($second));
+            self::assertTrue(P\State::isRejected($second));
         } finally {
             Server::flush();
         }
@@ -2336,9 +2647,9 @@ class CurlMultiHandlerTest extends TestCase
         unset($_SERVER['curl_multi_add_handle_result']);
 
         self::assertSame(200, $response->getStatusCode());
-        self::assertTrue(P\Is::fulfilled($first));
+        self::assertTrue(P\State::isFulfilled($first));
         self::assertSame(299, $first->wait()->getStatusCode());
-        self::assertTrue(P\Is::rejected($second));
+        self::assertTrue(P\State::isRejected($second));
         self::assertSame([], self::readMultiProperty($handler, 'deferredAdds'));
         self::assertSame([], self::readMultiProperty($handler, 'handles'));
 
@@ -2370,7 +2681,7 @@ class CurlMultiHandlerTest extends TestCase
                     ]);
 
                     $deadline = \microtime(true) + 5;
-                    while (P\Is::pending($inner)) {
+                    while (P\State::isPending($inner)) {
                         if (\microtime(true) >= $deadline) {
                             throw new \RuntimeException('Timed out driving the inner transfer.');
                         }
@@ -2409,7 +2720,7 @@ class CurlMultiHandlerTest extends TestCase
 
         self::assertSame(200, $response->getStatusCode());
         self::assertInstanceOf(P\PromiseInterface::class, $nested);
-        self::assertTrue(P\Is::rejected($nested));
+        self::assertTrue(P\State::isRejected($nested));
         self::assertSame([], self::readMultiProperty($handler, 'deferredAdds'));
         self::assertSame([], self::readMultiProperty($handler, 'deferredCancels'));
         self::assertSame([], self::readMultiProperty($handler, 'handles'));
@@ -2521,7 +2832,7 @@ class CurlMultiHandlerTest extends TestCase
 
         $handler->tick();
 
-        self::assertTrue(P\Is::rejected($promise));
+        self::assertTrue(P\State::isRejected($promise));
         self::assertSame([], self::readMultiProperty($handler, 'handles'));
         self::assertSame([], self::readMultiProperty($handler, 'delays'));
 

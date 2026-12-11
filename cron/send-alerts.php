@@ -23,6 +23,7 @@ if (isset($opts['help'])) {
     exit(0);
 }
 $dry = isset($opts['dry-run']);
+if (!$dry) soCronYieldIfBusy('send-alerts');   // a real run yields to visitors when the server is busy or short of memory; --help and --dry-run always answer (inc/server-load.php)
 $limit = max(1, min(500, (int) ($opts['limit'] ?? 40)));
 $pauseMs = max(0, min(10000, (int) ($opts['pause-ms'] ?? 1000)));
 $maxPerformers = max(1, min(200, (int) ($opts['max-performers'] ?? 40)));

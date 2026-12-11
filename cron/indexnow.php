@@ -17,6 +17,7 @@ require_once __DIR__ . '/../functions.php';
 $opts = getopt('', ['dry-run', 'help']);
 if (isset($opts['help'])) { echo "Usage: php cron/indexnow.php [--dry-run]\n"; exit(0); }
 $dry = isset($opts['dry-run']);
+if (!$dry) soCronYieldIfBusy('indexnow');   // a real run yields to visitors when the server is busy or short of memory; --help and --dry-run always answer (inc/server-load.php)
 $key = (string) getenv('SO_INDEXNOW_KEY');
 if (!preg_match('/^[A-Za-z0-9-]{8,128}$/', $key)) { fwrite(STDERR, "SO_INDEXNOW_KEY is not set (or not 8 to 128 letters, digits or dashes). Nothing to do.\n"); exit(0); }
 if (!SITE_INDEXABLE && !$dry) { echo "Host is not indexable (beta or staging): not submitting.\n"; exit(0); }
