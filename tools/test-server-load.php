@@ -75,7 +75,10 @@ if (soMemoryFreeFraction() !== null) {
 putenv('SO_BG_MIN_FREE_PERCENT=not-a-number');
 slCheck('memory: a bad environment value falls back to 12 (8% free is tight, 20% is not)', [soMemoryTight(0.08), soMemoryTight(0.20)], [true, false]);
 putenv('SO_BG_MIN_FREE_PERCENT');
-slCheck('the skip message names memory when memory is the reason', (function () { putenv('SO_BG_MIN_FREE_PERCENT=101'); if (soMemoryFreeFraction() === null) { putenv('SO_BG_MIN_FREE_PERCENT'); return true; } $o = shell_exec('SO_BG_MIN_FREE_PERCENT=101 SO_BG_MAX_LOAD=100000 php -r ' . escapeshellarg("require " . var_export(dirname(__DIR__) . '/inc/server-load.php', true) . "; soCronYieldIfBusy('zq');") . ' 2>&1'); putenv('SO_BG_MIN_FREE_PERCENT'); return strpos((string) $o, 'short of memory') !== false; })(), true);
+if (soMemoryFreeFraction() !== null) {   // where memory cannot be read nothing is tight, so there is no memory message to check
+    $memOut = (string) shell_exec('SO_BG_MIN_FREE_PERCENT=101 SO_BG_MAX_LOAD=100000 php -r ' . escapeshellarg('require ' . var_export(dirname(__DIR__) . '/inc/server-load.php', true) . "; soCronYieldIfBusy('zq');") . ' 2>&1');
+    slCheck('the skip message names memory when memory is the reason', strpos($memOut, 'short of memory') !== false, true);
+}
 slCheck('soBackgroundShouldYield follows the CPU rule too', (function () { putenv('SO_BG_MAX_LOAD=-1'); $r = soBackgroundShouldYield(); putenv('SO_BG_MAX_LOAD'); return $r; })(), true);
 
 // Heartbeat.
