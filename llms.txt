@@ -1,0 +1,41 @@
+# Seat Outlet
+
+> Seat Outlet is an online marketplace for event tickets: concerts, sports, theater, festivals and comedy. Listings, prices and seat maps come from TicketNetwork, and checkout is hosted by TicketNetwork. Prices and availability change all the time, so an event page is always the source of truth for what a ticket costs today.
+
+All links on this page are relative to the site that serves this file. Every event page states its date, venue, city and the lowest and highest listed prices in plain text.
+
+## Find tickets
+
+- [Concert tickets](/concert-tickets-for-sale): Upcoming concerts, with links to artists, venues and cities
+- [Sports tickets](/game-day-tickets): Games by league and team
+- [Theater and Broadway tickets](/buy-broadway-tickets): Broadway and theater shows
+- [Upcoming music festivals](/upcoming-music-festivals): Festival dates and tickets
+- [Comedy tours](/comedians-on-tour): Comedians on tour
+- [Holiday events](/holiday-events): Seasonal shows and events
+- [Events by city](/city-events): Browse events in a city
+- [Ticket deals](/ticket-deals): Current offers and promotions
+
+## Browse by name
+
+- [Concert artists A to Z](/concert-artists): Every artist with upcoming events
+- [Sports teams A to Z](/sports-teams): Teams across the major leagues
+- [Music festivals list A to Z](/music-festivals-list): All festivals in one list
+- [NFL](/nfl-teams), [NBA](/nba-teams), [MLB](/mlb-teams), [NHL](/nhl-teams), [MLS](/mls-teams): Teams by league
+
+## Buying and policies
+
+- [How to buy tickets online](/how-to-buy-tickets-online): The steps from search to checkout
+- [Ticket FAQ](/ticket-faq): Answers to common questions about ordering and delivery
+- [Worry-free guarantee](/worry-free-guarantee): What the guarantee covers
+- [Ticket buyer protection](/ticket-buyer-protection): Buyer protection terms
+- [Customer service](/ticket-customer-service): How to contact support
+- [Terms and conditions](/terms-and-conditions)
+- [Privacy policy](/privacy-policy)
+- [Policies](/policies): Shipping, refund and other policies
+
+## About
+
+- [About Seat Outlet](/about-seat-outlet)
+- [Blog](/blog): Guides and event news
+- [Site map](/sitemap): Every section in one place
+- [XML sitemap](/sitemaps/sitemap.xml): For crawlers

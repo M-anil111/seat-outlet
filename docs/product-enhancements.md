@@ -114,7 +114,7 @@ About 200 enhancements, grouped by what they move, each with how to build it in 
 
 **E045. Organization and WebSite schema on the home page** [S]. Metric: knowledge panel signals, sitelinks search box eligibility. How: confirm `WebSite` with `SearchAction` is on the home page; add `Organization` with logo, `sameAs` (the real social profiles) and contact point.
 
-**E046. `llms.txt` and crawler policy file** [S] [VERIFY]. Metric: citations in AI search answers. How: publish a plain `llms.txt` pointing at the guides, FAQ and hub pages; decide per crawler in `robots.txt`; check the current spec before publishing.
+**E046. `llms.txt` and crawler policy file** [S] [VERIFY]. *Status 11 Dec 2026: `llms.txt` published (static file in the web root, relative links so beta and live both answer correctly, format checked against llmstxt.org v2.1, `tools/test-llms-txt.php`). No AI provider has confirmed it affects citations, so treat it as a cheap experiment; the per-crawler robots.txt decision is still open.* Metric: citations in AI search answers. How: publish a plain `llms.txt` pointing at the guides, FAQ and hub pages; decide per crawler in `robots.txt`; check the current spec before publishing.
 
 **E047. Open Graph and X card defaults per template** [S]. Metric: click-through from shared links. How: `inc/seo-event.php` sets a share image; give hubs, venues and cities a template card with the performer or venue photo when one is licensed.
 
