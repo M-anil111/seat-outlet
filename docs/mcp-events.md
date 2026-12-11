@@ -9,7 +9,7 @@ A read-only MCP server (Streamable HTTP) so ChatGPT apps and Claude connectors c
 | `search_events` | at least one of `query` (words from the event or venue name; artist and team names are usually in the event name, and the performers list is deliberately not searched because that is the heaviest possible query), `city`, `state`, `category` (concerts, sports, theater, festivals); optional `date_from`, `date_to`, `max_price`, `limit` | up to 10 upcoming events with tickets, soonest first: name, local start, venue, city, state, lowest listed price with the date of the catalog copy (shown only when the catalog says the price is USD), event page link |
 | `get_event` | `event_id` from a search | the same fields for one event |
 
-Every tool carries a title and explicit annotations (`readOnlyHint: true`, `destructiveHint: false`, `openWorldHint: false`), which both directories require. Event text from the catalog is stripped of markup and control characters and the tool description tells the assistant it is data, not instructions.
+Every tool carries a title and explicit annotations (`readOnlyHint: true`, `destructiveHint: false`, `openWorldHint: false`). Claude's directory requires the title and the read-only or destructive annotation; ChatGPT also requires the explicit `openWorldHint` boolean. Event text from the catalog is stripped of markup and control characters and the tool description tells the assistant it is data, not instructions.
 
 ## Why it cannot hurt the site
 
@@ -48,9 +48,9 @@ Checked against the vendors' own pages on 11 Dec 2026. Re-read them before submi
 
 ### ChatGPT directory (<https://developers.openai.com/plugins/deploy/submission> and the plugin guidelines)
 
-- Submission is a plugin ZIP containing the remote server entry in `.mcp.json` (stable public HTTPS URL, `extensions["com.openai"].auth.type` set to `"none"`) plus `plugin.json` (name, description, example prompts, support contact, privacy policy URL, review test cases). An organization owner (or a member with Apps Management Write) submits, and the developer identity must be verified in the OpenAI platform settings.
+- Submission is a plugin ZIP containing the remote server entry in `mcp.json` (the Agent Plugins format; `.mcp.json` is the Codex format) (stable public HTTPS URL, `extensions["com.openai"].auth.type` set to `"none"`) plus `plugin.json` (name, description, example prompts, support contact, privacy policy URL, review test cases). An organization owner (or a member with Apps Management Write) submits, and the developer identity must be verified in the OpenAI platform settings.
 - Domain verification: the portal shows a token. It must be served as plain text at `https://www.seatoutlet.com/.well-known/openai-apps-challenge` (the vhost already allows `/.well-known/`). Add the file `.well-known/openai-apps-challenge` containing only that token, through a normal pull request.
-- Every tool needs explicit `readOnlyHint`, `destructiveHint` and `openWorldHint` booleans (done). Names and descriptions must not mention pricing, promotions or compare against other products, and must not tell the model to prefer this app.
+- Every tool needs explicit `readOnlyHint`, `destructiveHint` and `openWorldHint` booleans (done). The plugin's subtitle and description must not advertise pricing, free trials, discounts or promotions or compare with other products. Tool names and descriptions must not be promotional or comparative and must not tell the model to prefer this app; explaining that listed prices come from a dated catalog copy is fine.
 - **Commerce risk, unresolved.** The guidelines say plugins may conduct commerce only for physical goods and must not link directly to a checkout page. This app links to Seat Outlet's own event pages (external checkout on our domain is the required approach) and never to checkout, but event tickets are not physical goods, so reviewers may reject it or ask for changes. Nobody outside OpenAI can answer this; the review result is the answer. Do not promise a ChatGPT listing date.
 - Required before submitting either directory: a support email address and the written TicketNetwork permission below.
 
