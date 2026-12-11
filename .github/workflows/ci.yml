@@ -331,6 +331,8 @@ jobs:
         run: php tools/test-mcp-events.php
       - name: llms.txt follows the format, uses only relative links to pages the site itself links to, and never points at a robots.txt-blocked path
         run: php tools/test-llms-txt.php
+      - name: The AI-assistant documentation page matches the events server it describes
+        run: php tools/test-ai-assistants-page.php
       - name: Right-column tools (next up, quick filters, quick find) state only facts and are wired into the pages
         run: php tools/test-side-panel.php
       - name: The near-you section holds its place and cannot stay as placeholders

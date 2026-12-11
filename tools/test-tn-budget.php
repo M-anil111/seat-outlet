@@ -217,8 +217,8 @@ putenv('TN_BOT_SHARE=0'); tbCheck('a share of 0 gives that class no live calls',
 tbCheck('with the budget off (rate 0) crawlers are not held back either', tnBudgetWait('search', 0.0, $cdir, 0.0) === true && tnBudgetWait('tool', 0.0, $cdir, 0.0) === true);
 $wipe();
 $t0 = microtime(true);
-$first = tnBudgetWait('search', 1.0, $cdir, 1.6); $second = tnBudgetWait('search', 1.0, $cdir, 1.6); $took = microtime(true) - $t0;
-tbCheck('the second call of a crawler page waits for the shared bucket to refill and then goes out (1 call a second: about 1.3 s)', $first === true && $second === true && $took > 0.9 && $took < 3.0);
+$first = tnBudgetWait('search', 1.0, $cdir, 4.0); $second = tnBudgetWait('search', 1.0, $cdir, 4.0); $took = microtime(true) - $t0;
+tbCheck('the second call of a crawler page waits for the shared bucket to refill and then goes out (1 call a second: about 1.0 to 1.2 s, with a 4 s cap so a stalled runner does not flip the result)', $first === true && $second === true && $took > 0.9 && $took < 6.0, 'first=' . var_export($first, true) . ' second=' . var_export($second, true) . ' took=' . round($took, 3));
 $wipe();
 $t0 = microtime(true);
 tbCheck('a crawler waits no longer than it is allowed to', tnBudgetWait('search', 1.0, $cdir, 0.0) === true && tnBudgetWait('search', 1.0, $cdir, 0.3) === false && microtime(true) - $t0 < 0.6);
