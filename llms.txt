@@ -2,7 +2,7 @@
 
 > Seat Outlet is a resale marketplace for event tickets (concerts, sports, theater, festivals and comedy), not the venue box office. Prices are set by sellers and may be above or below face value, and all prices are in USD. Listings, prices and seat maps come from TicketNetwork, and checkout is hosted by TicketNetwork.
 
-All links on this page are relative to the site that serves this file. Every event page states its date, venue and city. The seat map on an event page shows the current prices, and the lowest listed price appears when live data is available. A page built from a saved copy shows no prices and says when it was saved.
+All links on this page are relative to the site that serves this file. An event page states its date, venue and city when the listing provides them. The seat map on an event page shows the current prices, and the lowest listed price appears when live data is available. A page built from a saved copy shows no prices and says when it was saved.
 
 ## Find tickets
 
