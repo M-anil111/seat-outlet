@@ -14,7 +14,7 @@ Every tool carries a title and read-only annotations (`readOnlyHint: true`, `des
 ## Why it cannot hurt the site
 
 - **Off by default.** Nothing answers until `SO_MCP=1` is in `inc/env.local.php`. Switched off, `/mcp` answers 404 and does nothing else.
-- **Reads only the local catalog copy** (`tn_bulk_events`). No TicketNetwork call, so it cannot spend the call budget; no database write (it does not even create a URL slug; unknown ones use the old name-and-id form that the site redirects).
+- **Reads only the local catalog copy** (`tn_bulk_events`). No TicketNetwork call, so it cannot spend the call budget. Its one possible write is the clean URL slug of an event it returns (the site's own `soEventSlug()`, which every listing page also calls): idempotent, one small row per event, at most 10 a request, and bounded by the size of the catalog.
 - **Yields to visitors.** While the server is busy or short of memory (`inc/server-load.php`, the same rule as the background jobs) it answers 503 with `Retry-After: 30`.
 - **Limits.** 30 requests a minute per visitor and 600 a minute overall (429 with `Retry-After`), a 16 KB request cap, one JSON-RPC message per request, a narrowing filter required, a date window of at most 120 days, at most 10 results, and a 2 second statement limit on the database query.
 - **No sessions, cookies or accounts.** Public data only. Nothing about a request is stored except the rate-limit counter (a hash of the address, expires in about two minutes). Errors log the class name only.

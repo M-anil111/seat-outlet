@@ -3,7 +3,8 @@
  * Read-only events search for AI assistants: an MCP server (Streamable HTTP, JSON answers, no sessions, no event stream).
  *   POST /mcp   Content-Type: application/json   one JSON-RPC message per request
  *
- * Off until SO_MCP=1 is set in inc/env.local.php. It reads only the local catalog copy: no TicketNetwork call, no database write.
+ * Off until SO_MCP=1 is set in inc/env.local.php. It reads only the local catalog copy: no TicketNetwork call. Its only possible write is the
+ * clean URL slug of an event it returns (the same registration every listing page does).
  * The rules and the logic are in inc/mcp-events.php (docs/mcp-events.md has the setup and the limits).
  */
 require_once __DIR__ . '/functions.php';

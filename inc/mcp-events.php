@@ -5,7 +5,8 @@ if (PHP_SAPI !== 'cli' && isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVE
  * A read-only events search for AI assistants (ChatGPT apps, Claude connectors), as an MCP server over Streamable HTTP (mcp.php).
  *
  * Load and safety rules, all enforced here or in mcp.php:
- *   - It reads ONLY the local copy of the catalog (tn_bulk_events). It makes no TicketNetwork call and writes nothing (not even a slug).
+ *   - It reads ONLY the local copy of the catalog (tn_bulk_events). It makes no TicketNetwork call. Its one possible write is the clean URL slug
+ *     of an event it returns (soEventSlug(), as every listing page does): idempotent, a small row per event, at most 10 a request.
  *   - Off unless SO_MCP=1 (the owner or host turns it on). It answers 503 while the server is busy or short of memory (inc/server-load.php).
  *   - Every search needs a narrowing filter, a date window of at most 120 days, at most 10 results, and runs under a 2 second statement limit.
  *   - Per visitor and global rate limits (mcp.php), a 16 KB request cap, one JSON-RPC message per request, no sessions, no cookies.
@@ -177,18 +178,22 @@ function soMcpEventLine(array $e): string {
     return '- ' . $e['name'] . ' | ' . ($e['starts_text'] ?? 'date to be announced') . ' | ' . trim($e['venue'] . ', ' . $e['city'] . ' ' . $e['state']) . ' | ' . $price . ' | ' . $e['url'];
 }
 
-/** The stored event page slugs for these ids (a read, never a write), falling back to the old name-and-id form the site redirects. */
-function soMcpSlugs(mysqli $db, array $rows): array {
-    $ids = array_map(static fn ($r) => (string) (int) $r['event_id'], $rows);
+/**
+ * The event page slugs for these rows, from the site's own soEventSlug(): the stored one, or (for an event no page has linked to yet) the clean
+ * slug it registers in url_slugs, exactly as every listing page does. That is the one write this server can cause: idempotent, one small row per
+ * event, at most 10 a request, and bounded by the size of the catalog.
+ */
+function soMcpSlugs(array $rows): array {
     $out = [];
-    if ($ids) {
-        $in = implode(',', array_fill(0, count($ids), '?'));
-        $st = $db->prepare("SELECT ext_id, slug FROM url_slugs WHERE type = 'event' AND ext_id IN ($in)");
-        if ($st) { $st->bind_param(str_repeat('s', count($ids)), ...$ids); $st->execute(); $res = $st->get_result(); while ($x = $res->fetch_row()) $out[(string) $x[0]] = (string) $x[1]; $st->close(); }
-    }
     foreach ($rows as $r) {
-        $k = (string) (int) $r['event_id'];
-        if (!isset($out[$k])) $out[$k] = soLegacySlug((string) ($r['name'] ?? ''), (int) $r['event_id']);
+        $iso = substr(str_replace(' ', 'T', (string) ($r['starts_local'] ?? '')), 0, 19);
+        $out[(string) (int) $r['event_id']] = soEventSlug([
+            'id' => (int) $r['event_id'],
+            'text' => ['name' => (string) ($r['name'] ?? '')],
+            'city' => ['text' => ['name' => (string) ($r['city_name'] ?? '')]],
+            'stateProvince' => ['text' => ['abbr' => (string) ($r['state_abbr'] ?? '')]],
+            'date' => ['date' => $iso],
+        ]);
     }
     return $out;
 }
@@ -218,7 +223,7 @@ function soMcpToolSearch(mysqli $db, $args, int $now, string $base): array {
         $st->close();
         $more = count($rows) > $b['limit'];
         $rows = array_slice($rows, 0, $b['limit']);
-        $slugs = soMcpSlugs($db, $rows);
+        $slugs = soMcpSlugs($rows);
     } catch (\Throwable $e) {
         error_log('mcp search failed: ' . get_class($e));   // class only: no query, no arguments, no visitor data
         return soMcpToolError('The event search is not available right now. Please try again later.');
@@ -244,7 +249,7 @@ function soMcpToolGet(mysqli $db, $args, int $now, string $base): array {
         $r = $st->get_result()->fetch_assoc();
         $st->close();
         if (!$r) return soMcpToolError('No upcoming event with tickets has that id.');
-        $slugs = soMcpSlugs($db, [$r]);
+        $slugs = soMcpSlugs([$r]);
     } catch (\Throwable $e) {
         error_log('mcp get failed: ' . get_class($e));
         return soMcpToolError('The event lookup is not available right now. Please try again later.');
