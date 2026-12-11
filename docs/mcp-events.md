@@ -37,19 +37,21 @@ The address is `https://<host>/mcp` (the vhost's `@ext` rewrite serves it as `mc
 
 ## Listing it (owner)
 
+Use the canonical host `seatoutlet.com` everywhere: the live vhost 301-redirects `www` to it, and AI clients do not follow a redirect on a POST. Before listing, check that no Cloudflare rule (bot fight, managed challenge, WAF) blocks `POST /mcp` from Anthropic or OpenAI addresses.
+
 Checked against the vendors' own pages on 11 Dec 2026. Re-read them before submitting, because both change.
 
 ### Claude directory (<https://claude.com/docs/connectors/building/submission>)
 
 - Submit at claude.ai/directory/manage, choose "MCP connector". Any paid Claude plan can submit (on Team and Enterprise an Owner submits).
-- Needs an `https://` server URL (`https://www.seatoutlet.com/mcp`), no sign-in (the documented option for public data), a `title` and `readOnlyHint` or `destructiveHint` on every tool (done), and a custom-connector test of every tool from a Claude conversation.
+- Needs an `https://` server URL (`https://seatoutlet.com/mcp`), no sign-in (the documented option for public data), a `title` and `readOnlyHint` or `destructiveHint` on every tool (done), and a custom-connector test of every tool from a Claude conversation.
 - The portal asks for: server name (up to 100 characters), one-liner (200), description (2,000), one to five categories, documentation URL, privacy policy URL (`/privacy-policy`), support contact, icon, listing slug (permanent), use cases, company name and site, a primary contact, and a data-handling answer. That answer asks whether the data is the submitter's own, proxied from a partner with permission, or a third party's. Ticket data comes from TicketNetwork, so the written permission matters here.
 - After an automated policy scan the default outcome is a "Community" listing with no further action; some submissions also get a person's review. Escalations: mcp-review@anthropic.com.
 
 ### ChatGPT directory (<https://developers.openai.com/plugins/deploy/submission> and the plugin guidelines)
 
 - Submission is a plugin ZIP containing the remote server entry in `mcp.json` (the Agent Plugins format; `.mcp.json` is the Codex format) (stable public HTTPS URL, `extensions["com.openai"].auth.type` set to `"none"`) plus `plugin.json` (name, description, example prompts, support contact, privacy policy URL, review test cases). An organization owner (or a member with Apps Management Write) submits, and the developer identity must be verified in the OpenAI platform settings.
-- Domain verification: the portal shows a token. It must be served as plain text at `https://www.seatoutlet.com/.well-known/openai-apps-challenge` (the vhost already allows `/.well-known/`). Add the file `.well-known/openai-apps-challenge` containing only that token, through a normal pull request.
+- Domain verification: the portal shows a token. It must be served as plain text at `https://seatoutlet.com/.well-known/openai-apps-challenge` (the vhost already allows `/.well-known/`). Add the file `.well-known/openai-apps-challenge` containing only that token, through a normal pull request.
 - Every tool needs explicit `readOnlyHint`, `destructiveHint` and `openWorldHint` booleans (done). The plugin's subtitle and description must not advertise pricing, free trials, discounts or promotions or compare with other products. Tool names and descriptions must not be promotional or comparative and must not tell the model to prefer this app; explaining that listed prices come from a dated catalog copy is fine.
 - **Commerce risk, unresolved.** The guidelines say plugins may conduct commerce only for physical goods and must not link directly to a checkout page. This app links to Seat Outlet's own event pages (external checkout on our domain is the required approach) and never to checkout, but event tickets are not physical goods, so reviewers may reject it or ask for changes. Nobody outside OpenAI can answer this; the review result is the answer. Do not promise a ChatGPT listing date.
 - Required before submitting either directory: a support email address and the written TicketNetwork permission below.
