@@ -343,7 +343,7 @@ $client->request('GET', '/foo', ['crypto_method' => STREAM_CRYPTO_METHOD_TLSv1_2
 ```
 
 > [!NOTE]
-> This setting must be set to one of the `STREAM_CRYPTO_METHOD_TLS*_CLIENT` constants. PHP 7.4 or higher is required in order to use TLS 1.3, and cURL 7.34.0 or higher is required in order to specify a crypto method, with cURL 7.52.0 or higher being required to use TLS 1.3.
+> This setting must be set to one of the `STREAM_CRYPTO_METHOD_TLS*_CLIENT` constants. PHP 7.4 or higher is required in order to use TLS 1.3, and cURL 7.34.0 or higher is required in order to specify a crypto method, with cURL 7.52.0 or higher being required to use TLS 1.3. On the stream handler, PHP 7.3 or higher is required to set a minimum above TLS 1.0 for HTTPS requests sent through a proxy, and a PHP build with TLS 1.3 support is required to use TLS 1.3. TLS version options passed to the stream handler through `stream_context` can narrow the allowed versions but cannot lower this minimum.
 
 ## crypto_method_max
 
@@ -393,6 +393,11 @@ integer cURL option constants and values are passed to cURL after Guzzle
 applies request options. Raw cURL options that conflict with Guzzle-managed
 request handling are deprecated.
 
+Set `body_as_string` to `true` to have the cURL handlers read the whole request
+body into memory and pass it to libcurl as a string instead of streaming it, so
+that libcurl can send it again by itself where a streamed body may fail with
+cURL error 65.
+
 Raw `CURLOPT_PROXY`, `CURLOPT_NOPROXY`, and `CURLOPT_PRE_PROXY` values must be
 strings, and raw `CURLOPT_PROXYTYPE` values must be integers. Guzzle rejects
 other types rather than classify a value differently from ext-curl. The checks
@@ -435,6 +440,7 @@ an option depending on the runtime. The allow-list is limited to the following
 - `CURLOPT_RESOLVE`
 - `CURLOPT_SSL_CIPHER_LIST`
 - `CURLOPT_SSL_EC_CURVES`
+- `CURLOPT_SSL_OPTIONS`
 - `CURLOPT_TCP_FASTOPEN`
 - `CURLOPT_TCP_KEEPALIVE`
 - `CURLOPT_TCP_KEEPIDLE`
@@ -452,6 +458,15 @@ $client->request('GET', '/', [
     ],
 ]);
 ```
+
+`CURLOPT_SSL_OPTIONS` is deprecated only on libcurl older than 7.83.1, the first
+release that compares SSL options when deciding whether a connection or a TLS
+session can be reused (CVE-2022-27782). On libcurl 7.87.0 to 8.17.0 built with
+OpenSSL, `CURLSSLOPT_NO_PARTIALCHAIN` is not applied reliably (CVE-2025-14819),
+so rely on it only with libcurl 8.18.0 or newer. Where libcurl's TLS backend
+supports it, `CURLSSLOPT_NATIVE_CA` makes libcurl trust the operating system's
+certificate store, usually in addition to the CA file or directory configured by
+the `verify` request option.
 
 ## debug
 
@@ -505,7 +520,7 @@ Default
 Constant
 `GuzzleHttp\RequestOptions::DECODE_CONTENT`
 
-This option can be used to control how content-encoded response bodies are handled. By default, `decode_content` is set to true, meaning any gzipped or deflated response will be decoded by Guzzle.
+This option can be used to control how content-encoded response bodies are handled. By default, `decode_content` is set to true, meaning a response is decoded when the handler supports its content coding. The cURL handlers decode every coding the installed libcurl supports and fail the request on any other. The stream handler decodes `gzip` and `deflate` (zlib format only, not raw deflate), returns a response with any other coding as it was received, and reads a decoded body until the server closes the connection. A decoded response has no `Content-Encoding` or `Content-Length` header; the original values are kept in the `x-encoded-content-encoding` and `x-encoded-content-length` headers.
 
 When set to `false`, the body of a response is never decoded, meaning the bytes pass through the handler unchanged.
 
@@ -527,7 +542,7 @@ $client->request('GET', '/foo.js', ['decode_content' => 'gzip']);
 > [!WARNING]
 > The `Accept-Encoding` header will not be sent unless you provide it explicitly, or pass a string value to `decode_content`. That is [equivalent](https://www.rfc-editor.org/rfc/rfc9110#field.accept-encoding) to sending `Accept-Encoding: *`. Most servers will probably return an uncompressed body in response to that but some might opt to use a compression method that is not supported by your system.
 >
-> In order to enable compression, and to ensure that only supported encoding methods will be used, you should let curl send the `Accept-Encoding` header:
+> In order to enable compression, and to ensure that only supported encoding methods will be used, you should let curl send the `Accept-Encoding` header when using the cURL handlers:
 >
 > ```php
 > // Delegate choosing compression method to curl
@@ -824,7 +839,7 @@ libcurl multiplexes concurrent HTTP/2 transfers over a single connection wheneve
 
 `Multiplexing::NONE` disables multiplexing for a whole handler when passed as the `multiplex` client configuration option, which configures the default handler and also becomes the default request option, or, when constructing a handler directly, as the `CurlMultiHandler` `multiplex` constructor option. A handler configured with `Multiplexing::NONE` rejects explicitly requested wait modes as a configuration conflict when the transfer would actually wait, and always rejects the required modes, because they require a handler that permits actual multiplexing, not merely a multiplexed protocol. As a request option value, `Multiplexing::NONE` guarantees the transfer does not share its connection with any concurrent transfer. `Multiplexing::NONE` does not force HTTP/1.1: on a `Multiplexing::NONE` handler, HTTP/2 still negotiates and each transfer keeps its connection to itself.
 
-The request option value is accepted exactly where the guarantee holds and can be verified: on a `CurlMultiHandler` configured with `Multiplexing::NONE`, for requests whose declared protocol version is HTTP/1.x, on `CurlHandler`, and on the stream handler, which never multiplexes. An HTTP/2 request with a `Multiplexing::NONE` request option is rejected on a `CurlMultiHandler` that permits multiplexing. On a `CurlMultiHandler` that permits multiplexing, `Multiplexing::NONE` is also rejected with a custom `handle_factory`, alongside a raw `CURLMOPT_PIPELINING` cURL multi option, and combined with the raw `CURLOPT_HTTP_VERSION`, `CURLOPT_HTTPAUTH` (including the `auth` request option's `digest` and `ntlm` modes, which set it), `CURLOPT_PROXYAUTH`, `CURLOPT_FOLLOWLOCATION`, `CURLOPT_HTTPHEADER`, `CURLOPT_ALTSVC`, `CURLOPT_ALTSVC_CTRL`, or `CURLOPT_PROXYTYPE` cURL options. It is also rejected when the request carries an `Expect: 100-continue` header (its 417 retries select connections outside the safeguards; remove an explicitly supplied header, or set the `expect` request option to `false` to prevent it being added automatically).
+The request option value is accepted exactly where the guarantee holds and can be verified: on a `CurlMultiHandler` configured with `Multiplexing::NONE`, for requests whose declared protocol version is HTTP/1.x, on `CurlHandler`, and on the stream handler, which never multiplexes. An HTTP/2 request with a `Multiplexing::NONE` request option is rejected on a `CurlMultiHandler` that permits multiplexing. On a `CurlMultiHandler` that permits multiplexing, `Multiplexing::NONE` is also rejected with a custom `handle_factory`, alongside a raw `CURLMOPT_PIPELINING` cURL multi option, and combined with the raw `CURLOPT_HTTP_VERSION`, `CURLOPT_HTTPAUTH` (including the `auth` request option's `digest` and `ntlm` modes, which set it), `CURLOPT_PROXYAUTH`, `CURLOPT_FOLLOWLOCATION`, `CURLOPT_HTTPHEADER`, `CURLOPT_ALTSVC`, `CURLOPT_ALTSVC_CTRL`, or `CURLOPT_PROXYTYPE` cURL options. It is also rejected when the request carries an `Expect: 100-continue` header (remove an explicitly supplied header, or set the `expect` request option to `false` to prevent it being added automatically).
 
 On a client whose multi handler permits multiplexing, the ordinary non-streaming default stack - both cURL handlers available and no connection caps forcing multi-only routing - runs synchronous requests on the `CurlHandler` path, which satisfies the guarantee for any protocol version, while asynchronous requests run on the `CurlMultiHandler`, so an HTTP/2 request with `Multiplexing::NONE` succeeds synchronously and is rejected asynchronously on the same client. Keep-alive reuse between consecutive transfers is unaffected, except on libcurl versions below 7.77.0 and from 8.11.0 through 8.12.1, where an accepted HTTP/1.x request on a multiplexing `CurlMultiHandler` forces a fresh connection. Custom handlers receive the `multiplex` option unchanged: its semantics are handler-defined, Guzzle does not guarantee it is honored, and a client-level `Multiplexing::NONE` with a custom handler flows to it as a default request option without client-side enforcement.
 
@@ -945,9 +960,10 @@ $client->request('GET', 'https://example.com/stream', [
 > Only the built-in cURL handlers can observe trailers; the stream handler
 > rejects this option because it cannot observe trailers. Trailer field names
 > are lowercased and grouped case-insensitively, matching the HTTP/2 wire
-> format. Malformed trailer field lines are discarded before parsing. Trailer
-> fields are reported separately from response headers and are never merged
-> into the response.
+> format. Malformed trailer field lines are discarded before parsing, except
+> that a line beginning with `HTTP/` in any letter case fails the transfer.
+> Trailer fields are reported separately from response headers and are never
+> merged into the response.
 
 ## progress
 
@@ -1059,9 +1075,16 @@ $client->request('GET', '/', [
 ```
 
 > [!NOTE]
-> You can provide proxy URLs that contain a scheme, username, and password. For example, `"http://username:password@192.168.16.1:10"`.
+> You can provide proxy URLs that contain a scheme, username, and password. For example, `"http://username:password@192.168.16.1:10"`. The username and password are percent-decoded, so reserved characters and percent signs in them must be percent-encoded.
 
 HTTPS proxies (an `https://` proxy URL, where the connection to the proxy itself is encrypted) require libcurl 7.52.0 or newer built with HTTPS-proxy support. When libcurl lacks that support, it mishandles such a proxy: versions before 7.50.2 silently downgrade it to a plaintext HTTP proxy, and later versions fail at connect time with a cryptic error. To avoid both outcomes, the cURL handlers reject the request up front. They also reject a proxy URL with a malformed scheme, such as one with junk before the scheme, which libcurl would otherwise downgrade to a plaintext HTTP proxy.
+
+The `verify`, `cert`, `cert_type`, `ssl_key`, `ssl_key_type`, `crypto_method` and `crypto_method_max` request options configure the connection to the origin server, also when it is tunneled through a proxy, and not the connection to an HTTPS proxy. The stream handler is the exception for an "http" request sent through a proxy given as an `ssl://` or `tls://` transport: PHP has one TLS configuration for a request, so those options are then used for the connection to the proxy, whose certificate is checked against the request's host name.
+
+The cURL handlers also reject a proxy URL that some libcurl releases silently skip or misread: one whose username or password contains a percent-encoded control character (`%00` through `%1F`), such as the `%0A` left by a secret that ends with a newline, one without a host, one whose host is `.`, one with more than one `@`, and, on libcurl before 7.31.0, one with an empty username. Write an `@` in the credentials as `%40`, and pass credentials that really contain a control character, percent-encoded in the form `username:password`, as the raw `CURLOPT_PROXYUSERPWD` cURL option through the [`curl`](#curl) request option. These rules also apply to the deprecated raw `CURLOPT_PROXY` and `CURLOPT_PRE_PROXY` cURL options.
+
+> [!WARNING]
+> The stream handler sends a proxied "http" request with an origin-form request target (`GET /path HTTP/1.1`), which some proxies, such as Squid, reject with `400 Bad Request`. Setting the `http.request_fulluri` [`stream_context`](#stream_context) option to `true` sends the absolute form (`GET http://example.com/path HTTP/1.1`), as the cURL handlers do. Set it only on "http" requests that go through a proxy, because PHP applies it to every request, including one sent directly to an origin.
 
 ### Proxy environment variables
 
@@ -1316,6 +1339,15 @@ If you need to keep using a resource after the response is no longer referenced,
 $response = $client->request('GET', '/stream/20', ['sink' => $resource]);
 $resource = $response->getBody()->detach();
 ```
+
+A resource is closed in the same way when a redirect is followed or a request is retried, which leaves the returned body unreadable. Wrap the resource in a stream to keep it open:
+
+```php
+$stream = \GuzzleHttp\Psr7\Utils::streamFor($resource);
+$response = $client->request('GET', '/redirect/3', ['sink' => $stream]);
+```
+
+The bodies of followed redirects and retried responses are also written to a resource or stream sink. A seekable sink is rewound between responses, so a shorter final body is followed by the tail of a longer earlier one; a string path avoids this.
 
 > [!NOTE]
 > `save_to` was deprecated in Guzzle 6 and removed in Guzzle 7. Use `sink`.

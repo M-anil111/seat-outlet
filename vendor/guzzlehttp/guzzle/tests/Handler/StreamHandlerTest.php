@@ -5,6 +5,7 @@ namespace GuzzleHttp\Tests\Handler;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\Handler\StreamHandler;
+use GuzzleHttp\Handler\TlsVersion;
 use GuzzleHttp\Multiplexing;
 use GuzzleHttp\Psr7;
 use GuzzleHttp\Psr7\FnStream;
@@ -67,6 +68,131 @@ class StreamHandlerTest extends TestCase
 
         self::assertSame(200, $response->getStatusCode());
         self::assertSame('1.1', Server::received()[0]->getProtocolVersion());
+    }
+
+    /**
+     * @dataProvider methodWithLineBreakOrNulProvider
+     */
+    public function testRejectsMethodWithLineBreakOrNul(string $method): void
+    {
+        $handler = new StreamHandler();
+        $request = self::requestWithMethod($method);
+
+        try {
+            $handler($request, []);
+            self::fail('Must throw a RequestException.');
+        } catch (RequestException $e) {
+            self::assertSame($request, $e->getRequest());
+            self::assertSame('HTTP method must not contain a carriage return, line feed or NUL byte.', $e->getMessage());
+        }
+    }
+
+    public static function methodWithLineBreakOrNulProvider(): iterable
+    {
+        yield 'crlf' => ["GET /other HTTP/1.1\r\nX-Injected: value\r\nX-Ignored:"];
+        yield 'line feed' => ["GET\n"];
+        yield 'carriage return' => ["GET\r/other"];
+        yield 'nul' => ["GE\0T"];
+    }
+
+    private static function requestWithMethod(string $method): RequestInterface
+    {
+        return new class($method) extends Request {
+            /** @var string */
+            private $unvalidatedMethod;
+
+            public function __construct(string $method)
+            {
+                parent::__construct('GET', Server::$url);
+
+                $this->unvalidatedMethod = $method;
+            }
+
+            public function getMethod(): string
+            {
+                return $this->unvalidatedMethod;
+            }
+        };
+    }
+
+    /**
+     * @dataProvider headerFieldWithLineBreakOrNulProvider
+     */
+    public function testDoesNotTransferAHeaderFieldWithALineBreakOrNulFromACustomRequest(string $name, string $value): void
+    {
+        Server::flush();
+        Server::enqueue([new Response(200)]);
+
+        $handler = new StreamHandler();
+        $request = self::requestWithUnvalidatedHeader($name, $value);
+
+        try {
+            $handler($request, [])->wait();
+            self::fail('Must throw a RequestException.');
+        } catch (RequestException $e) {
+            self::assertSame('Request header fields must not contain a carriage return, line feed or NUL byte.', $e->getMessage());
+        }
+
+        self::assertSame([], Server::received());
+    }
+
+    public static function headerFieldWithLineBreakOrNulProvider(): iterable
+    {
+        yield 'name with crlf' => ["X-Foo\r\nX-Injected", 'bar'];
+        yield 'name with nul' => ["X-Foo\0", 'bar'];
+        yield 'value with crlf' => ['X-Foo', "bar\r\nX-Injected: value"];
+        yield 'value with line feed' => ['X-Foo', "bar\nX-Injected: value"];
+        yield 'value with carriage return' => ['X-Foo', "bar\rX-Injected: value"];
+        yield 'value with nul' => ['X-Foo', "bar\0baz"];
+    }
+
+    /**
+     * @dataProvider invalidHeaderNameProvider
+     */
+    public function testDoesNotTransferAnInvalidHeaderNameFromACustomRequest(string $name): void
+    {
+        Server::flush();
+        Server::enqueue([new Response(200)]);
+
+        $handler = new StreamHandler();
+        $request = self::requestWithUnvalidatedHeader($name, 'bar');
+
+        try {
+            $handler($request, [])->wait();
+            self::fail('Must throw a RequestException.');
+        } catch (RequestException $e) {
+            self::assertSame('Request header names must be valid HTTP tokens.', $e->getMessage());
+        }
+
+        self::assertSame([], Server::received());
+    }
+
+    public static function invalidHeaderNameProvider(): iterable
+    {
+        yield 'empty' => [''];
+        yield 'colon' => ['Content-Length:'];
+        yield 'colon and value' => ['X-Other: value; X-Rest'];
+        yield 'trailing space' => ['Content-Length '];
+    }
+
+    private static function requestWithUnvalidatedHeader(string $name, string $value): RequestInterface
+    {
+        return new class($name, $value) extends Request {
+            /** @var array<string, string[]> */
+            private $unvalidatedHeaders;
+
+            public function __construct(string $name, string $value)
+            {
+                parent::__construct('GET', Server::$url);
+
+                $this->unvalidatedHeaders = [$name => [$value]];
+            }
+
+            public function getHeaders(): array
+            {
+                return parent::getHeaders() + $this->unvalidatedHeaders;
+            }
+        };
     }
 
     /**
@@ -289,6 +415,22 @@ class StreamHandlerTest extends TestCase
         }
     }
 
+    public function testDoesNotAttachStreamContextToConnectionErrors(): void
+    {
+        $handler = new StreamHandler();
+        $promise = $handler(
+            new Request('GET', 'http://localhost:123'),
+            ['timeout' => 0.01]
+        );
+
+        try {
+            $promise->wait();
+            self::fail('Expected ConnectException');
+        } catch (ConnectException $e) {
+            self::assertSame([], $e->getHandlerContext());
+        }
+    }
+
     /**
      * @dataProvider forceIpResolveProvider
      */
@@ -340,6 +482,7 @@ class StreamHandlerTest extends TestCase
             'two parts' => ['127.1', '127.0.0.1'],
             'one part' => ['2130706433', '127.0.0.1'],
             'hexadecimal' => ['0x7f000001', '127.0.0.1'],
+            'zero-padded hexadecimal' => ['0x00000000007f000001', '127.0.0.1'],
             'octal' => ['0177.0.0.1', '127.0.0.1'],
             'zero-padded, reads as octal' => ['0127.0.0.1', '87.0.0.1'],
             'leading zeros' => ['127.000.000.001', '127.0.0.1'],
@@ -349,6 +492,8 @@ class StreamHandlerTest extends TestCase
             'numeric label' => ['foo.1', 'foo.1'],
             'octet out of range' => ['127.0.0.256', '127.0.0.256'],
             'part out of range' => ['4294967296', '4294967296'],
+            'oversized hexadecimal part' => ['0x10000000000000000', '0x10000000000000000'],
+            'oversized octal part' => ['01000000000000000000000', '01000000000000000000000'],
             'five parts' => ['1.2.3.4.5', '1.2.3.4.5'],
             'invalid octal digit' => ['08', '08'],
             'bare hexadecimal prefix' => ['0x', '0x'],
@@ -550,6 +695,60 @@ class StreamHandlerTest extends TestCase
         self::assertTrue(!$response->hasHeader('content-length') || $response->getHeaderLine('content-length') == $response->getBody()->getSize());
     }
 
+    /**
+     * @dataProvider contentCodingCaseProvider
+     */
+    public function testAutomaticallyDecompressesContentCodingsCaseInsensitively(string $coding, string $content)
+    {
+        Server::flush();
+        Server::enqueue([
+            new Response(200, [
+                'Content-Encoding' => $coding,
+                'Content-Length' => (string) \strlen($content),
+            ], $content),
+        ]);
+        $handler = new StreamHandler();
+        $request = new Request('GET', Server::$url);
+        $response = $handler($request, ['decode_content' => true])->wait();
+        self::assertSame('test', (string) $response->getBody());
+        self::assertFalse($response->hasHeader('content-encoding'));
+        self::assertSame([$coding], $response->getHeader('x-encoded-content-encoding'));
+    }
+
+    public static function contentCodingCaseProvider(): iterable
+    {
+        yield 'upper gzip' => ['GZIP', \gzencode('test')];
+        yield 'mixed gzip' => ['Gzip', \gzencode('test')];
+        yield 'upper deflate' => ['DEFLATE', \gzcompress('test')];
+    }
+
+    /**
+     * @dataProvider undecodedContentCodingProvider
+     */
+    public function testLeavesOtherContentCodingsEncoded(string $coding)
+    {
+        Server::flush();
+        $content = \gzencode('test');
+        Server::enqueue([
+            new Response(200, [
+                'Content-Encoding' => $coding,
+                'Content-Length' => (string) \strlen($content),
+            ], $content),
+        ]);
+        $handler = new StreamHandler();
+        $request = new Request('GET', Server::$url);
+        $response = $handler($request, ['decode_content' => true])->wait();
+        self::assertSame($content, (string) $response->getBody());
+        self::assertSame($coding, $response->getHeaderLine('content-encoding'));
+        self::assertFalse($response->hasHeader('x-encoded-content-encoding'));
+    }
+
+    public static function undecodedContentCodingProvider(): iterable
+    {
+        yield 'x-gzip' => ['x-gzip'];
+        yield 'list' => ['gzip, identity'];
+    }
+
     public function testDecodedGzipLargerThanEncodedReturnsFullBodyAndDropsContentLength()
     {
         $decoded = \str_repeat('A', 1000);
@@ -564,25 +763,57 @@ class StreamHandlerTest extends TestCase
         $handler = new StreamHandler();
         $request = new Request('GET', 'http://example.com');
 
-        $ref = new \ReflectionObject($handler);
-        $lastHeaders = $ref->getProperty('lastHeaders');
-        if (\PHP_VERSION_ID < 80100) {
-            $lastHeaders->setAccessible(true);
-        }
-        $lastHeaders->setValue($handler, [
+        $headers = [
             'HTTP/1.1 200 OK',
             'Content-Encoding: gzip',
             'Content-Length: '.\strlen($gzip),
-        ]);
+        ];
+
+        $ref = new \ReflectionObject($handler);
         $createResponse = $ref->getMethod('createResponse');
         if (\PHP_VERSION_ID < 80100) {
             $createResponse->setAccessible(true);
         }
 
         /** @var ResponseInterface $response */
-        $response = $createResponse->invoke($handler, $request, ['decode_content' => true], $resource, null)->wait();
+        $response = $createResponse->invoke($handler, $request, ['decode_content' => true], $resource, $headers, null)->wait();
 
         self::assertSame(200, $response->getStatusCode());
+        self::assertSame($decoded, (string) $response->getBody());
+        self::assertFalse($response->hasHeader('Content-Length'));
+        self::assertSame((string) \strlen($gzip), $response->getHeaderLine('x-encoded-content-length'));
+    }
+
+    public function testDecodedGzipWithMixedCaseContentLengthsReturnsFullBodyAndDropsContentLength()
+    {
+        $decoded = \str_repeat('A', 1000);
+        $gzip = \gzencode($decoded);
+        self::assertIsString($gzip);
+
+        $resource = \fopen('php://temp', 'r+');
+        self::assertIsResource($resource);
+        \fwrite($resource, $gzip);
+        \rewind($resource);
+
+        $handler = new StreamHandler();
+        $request = new Request('GET', 'http://example.com');
+
+        $headers = [
+            'HTTP/1.1 200 OK',
+            'Content-Encoding: gzip',
+            'Content-Length: '.\strlen($gzip),
+            'content-length: '.\strlen($gzip),
+        ];
+
+        $ref = new \ReflectionObject($handler);
+        $createResponse = $ref->getMethod('createResponse');
+        if (\PHP_VERSION_ID < 80100) {
+            $createResponse->setAccessible(true);
+        }
+
+        /** @var ResponseInterface $response */
+        $response = $createResponse->invoke($handler, $request, ['decode_content' => true], $resource, $headers, null)->wait();
+
         self::assertSame($decoded, (string) $response->getBody());
         self::assertFalse($response->hasHeader('Content-Length'));
         self::assertSame((string) \strlen($gzip), $response->getHeaderLine('x-encoded-content-length'));
@@ -644,23 +875,20 @@ class StreamHandlerTest extends TestCase
         $handler = new StreamHandler();
         $request = new Request('GET', 'http://example.com');
 
-        $ref = new \ReflectionObject($handler);
-        $lastHeaders = $ref->getProperty('lastHeaders');
-        if (\PHP_VERSION_ID < 80100) {
-            $lastHeaders->setAccessible(true);
-        }
-        $lastHeaders->setValue($handler, [
+        $headers = [
             'HTTP/1.1 200 OK',
             'Content-Encoding: gzip',
             'Content-Length: '.\strlen($gzip),
-        ]);
+        ];
+
+        $ref = new \ReflectionObject($handler);
         $createResponse = $ref->getMethod('createResponse');
         if (\PHP_VERSION_ID < 80100) {
             $createResponse->setAccessible(true);
         }
 
         /** @var ResponseInterface $response */
-        $response = $createResponse->invoke($handler, $request, ['decode_content' => '0'], $resource, null)->wait();
+        $response = $createResponse->invoke($handler, $request, ['decode_content' => '0'], $resource, $headers, null)->wait();
 
         self::assertSame($decoded, (string) $response->getBody());
         self::assertSame('gzip', $response->getHeaderLine('x-encoded-content-encoding'));
@@ -873,7 +1101,44 @@ class StreamHandlerTest extends TestCase
 
         self::assertSame('tcp://proxy.example.com:8125', $context['http']['proxy']);
         self::assertSame(1, \substr_count($context['http']['header'], 'Proxy-Authorization'));
-        self::assertStringContainsString("\r\nProxy-Authorization: Basic dXNlcm5hbWU6cGFzc3dvcmQ=", $context['http']['header']);
+        self::assertStringStartsWith("Proxy-Authorization: Basic dXNlcm5hbWU6cGFzc3dvcmQ=\r\n", $context['http']['header']);
+    }
+
+    public function testSelectedStreamProxyPlacesProxyUrlCredentialsBeforeRequestHeaders(): void
+    {
+        $request = new Request('GET', 'https://example.com', [
+            'Cookie' => 'pref=proxy-authorization:1',
+        ]);
+        $context = $this->getDefaultContext($request);
+
+        $this->addProxyToContext($request, $context, 'http://user:pass@proxy.example.com:8125');
+
+        self::assertStringStartsWith('Proxy-Authorization: Basic '.\base64_encode('user:pass')."\r\n", $context['http']['header']);
+        self::assertStringContainsString('Cookie: pref=proxy-authorization:1', $context['http']['header']);
+    }
+
+    public static function proxiedUriCredentialsProvider(): array
+    {
+        return [
+            'authorization header' => [['Authorization' => 'Bearer token'], 'http://www.example.com/', 'Bearer token'],
+            'no authorization header' => [[], 'http://user:pass@www.example.com/', 'Basic '.\base64_encode('user:pass')],
+        ];
+    }
+
+    /**
+     * @dataProvider proxiedUriCredentialsProvider
+     */
+    public function testProxiedStreamRequestSendsUriCredentialsOnlyWithoutAuthorizationHeader(array $headers, string $uri, string $authorization): void
+    {
+        $this->queueRes();
+        $handler = new StreamHandler();
+        $response = $handler(new Request('GET', 'http://user:pass@www.example.com/', $headers), [
+            'proxy' => 'http://proxyuser:proxypass@127.0.0.1:'.Server::$port,
+            'stream' => true,
+        ])->wait();
+
+        self::assertSame($uri, $response->getBody()->getMetadata('uri'));
+        self::assertSame([$authorization], Server::received()[0]->getHeader('Authorization'));
     }
 
     public function testSelectedStreamProxyUsesEmptyManagedValueInsteadOfProxyUrlCredentials(): void
@@ -887,7 +1152,7 @@ class StreamHandlerTest extends TestCase
 
         self::assertSame('tcp://proxy.example.com:8125', $context['http']['proxy']);
         self::assertSame(1, \substr_count($context['http']['header'], 'Proxy-Authorization'));
-        self::assertStringEndsWith("\r\nProxy-Authorization: ", $context['http']['header']);
+        self::assertStringStartsWith("Proxy-Authorization: \r\n", $context['http']['header']);
         self::assertStringNotContainsString('Basic '.\base64_encode('user:pass'), $context['http']['header']);
     }
 
@@ -1143,23 +1408,35 @@ class StreamHandlerTest extends TestCase
 
     public function testSetsCryptoMethodTls10()
     {
+        if (!\defined('STREAM_CRYPTO_PROTO_TLSv1_2')) {
+            self::markTestSkipped('ssl.min_proto_version / STREAM_CRYPTO_PROTO_* require PHP 7.3+.');
+        }
+
         $res = $this->getSendResult(['crypto_method' => \STREAM_CRYPTO_METHOD_TLSv1_0_CLIENT]);
         $opts = \stream_context_get_options($res->getBody()->detach());
-        self::assertSame(\STREAM_CRYPTO_METHOD_TLSv1_0_CLIENT, $opts['http']['crypto_method']);
+        self::assertSame(\STREAM_CRYPTO_PROTO_TLSv1_0, $opts['ssl']['min_proto_version']);
     }
 
     public function testSetsCryptoMethodTls11()
     {
+        if (!\defined('STREAM_CRYPTO_PROTO_TLSv1_2')) {
+            self::markTestSkipped('ssl.min_proto_version / STREAM_CRYPTO_PROTO_* require PHP 7.3+.');
+        }
+
         $res = $this->getSendResult(['crypto_method' => \STREAM_CRYPTO_METHOD_TLSv1_1_CLIENT]);
         $opts = \stream_context_get_options($res->getBody()->detach());
-        self::assertSame(\STREAM_CRYPTO_METHOD_TLSv1_1_CLIENT, $opts['http']['crypto_method']);
+        self::assertSame(\STREAM_CRYPTO_PROTO_TLSv1_1, $opts['ssl']['min_proto_version']);
     }
 
     public function testSetsCryptoMethodTls12()
     {
+        if (!\defined('STREAM_CRYPTO_PROTO_TLSv1_2')) {
+            self::markTestSkipped('ssl.min_proto_version / STREAM_CRYPTO_PROTO_* require PHP 7.3+.');
+        }
+
         $res = $this->getSendResult(['crypto_method' => \STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT]);
         $opts = \stream_context_get_options($res->getBody()->detach());
-        self::assertSame(\STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT, $opts['http']['crypto_method']);
+        self::assertSame(\STREAM_CRYPTO_PROTO_TLSv1_2, $opts['ssl']['min_proto_version']);
     }
 
     /**
@@ -1169,7 +1446,437 @@ class StreamHandlerTest extends TestCase
     {
         $res = $this->getSendResult(['crypto_method' => \STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT]);
         $opts = \stream_context_get_options($res->getBody()->detach());
-        self::assertSame(\STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT, $opts['http']['crypto_method']);
+        self::assertSame(\STREAM_CRYPTO_PROTO_TLSv1_3, $opts['ssl']['min_proto_version']);
+    }
+
+    /**
+     * @requires PHP >=7.4
+     */
+    public function testAllowsHttpsCryptoMethodTls13()
+    {
+        if (@\stream_socket_client('tlsv1.3://127.0.0.1:0', $errno, $errstr, 0.0, 0) === false) {
+            self::markTestSkipped('TLS 1.3 requires PHP built with TLS 1.3 support.');
+        }
+
+        $this->expectException(ConnectException::class);
+
+        $handler = new StreamHandler();
+        $handler(new Request('GET', 'https://127.0.0.1:8125'), [
+            'crypto_method' => \STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT,
+        ])->wait();
+    }
+
+    /**
+     * @requires PHP >=7.4
+     */
+    public function testStreamSupportsTls13WithDisabledFunctions()
+    {
+        if (!\function_exists('proc_open')) {
+            self::markTestSkipped('Disabling functions requires proc_open().');
+        }
+
+        $process = \proc_open(
+            [\PHP_BINARY, '-d', 'disable_functions=stream_get_transports,stream_socket_client', '-r', 'require $argv[1]; exit(GuzzleHttp\Handler\TlsVersion::streamSupportsTls13() ? 0 : 1);', __DIR__.'/../../src/Handler/TlsVersion.php'],
+            [],
+            $pipes
+        );
+        self::assertIsResource($process);
+
+        self::assertSame(0, \proc_close($process));
+    }
+
+    /**
+     * @requires PHP >=7.4
+     */
+    public function testRejectsHttpsCryptoMethodTls13WhenTls13Unavailable()
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Invalid crypto_method request option: TLS 1.3 not supported by your version of PHP');
+
+        $previous = self::setStreamSupportsTls13(false);
+
+        try {
+            $handler = new StreamHandler();
+            $handler(new Request('GET', 'https://127.0.0.1:8125'), [
+                'crypto_method' => \STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT,
+            ])->wait();
+        } finally {
+            self::setStreamSupportsTls13($previous);
+        }
+    }
+
+    /**
+     * @requires PHP >=7.4
+     *
+     * @dataProvider cryptoMethodWithoutTls13Provider
+     */
+    public function testAllowsCryptoMethodWhenTls13Unavailable(string $uri, string $cryptoMethod)
+    {
+        $this->expectException(ConnectException::class);
+
+        $previous = self::setStreamSupportsTls13(false);
+
+        try {
+            $handler = new StreamHandler();
+            $handler(new Request('GET', $uri), [
+                'crypto_method' => \constant($cryptoMethod),
+            ])->wait();
+        } finally {
+            self::setStreamSupportsTls13($previous);
+        }
+    }
+
+    public static function cryptoMethodWithoutTls13Provider(): iterable
+    {
+        yield 'TLS 1.3 for HTTP' => ['http://127.0.0.1:8125', 'STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT'];
+        yield 'TLS 1.2 for HTTPS' => ['https://127.0.0.1:8125', 'STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT'];
+    }
+
+    private static function setStreamSupportsTls13(?bool $supported): ?bool
+    {
+        $property = new \ReflectionProperty(TlsVersion::class, 'streamSupportsTls13');
+        if (\PHP_VERSION_ID < 80100) {
+            $property->setAccessible(true);
+        }
+
+        $previous = $property->getValue();
+        $property->setValue(null, $supported);
+
+        return $previous;
+    }
+
+    /**
+     * @dataProvider tlsHandshakeStreamContextProvider
+     */
+    public function testCryptoMethodRefusesLowerTlsVersion(array $streamContext)
+    {
+        if (!\defined('STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT') || @\stream_socket_client('tlsv1.3://127.0.0.1:0', $errno, $errstr, 0.0, 0) === false) {
+            self::markTestSkipped('TLS 1.3 requires PHP 7.4+ built with TLS 1.3 support.');
+        }
+        $this->skipIfTlsHttpServerIsUnavailable();
+
+        [$address, $certificate, $process, $pipes] = $this->startTlsHttpServer('tls1.2');
+
+        \set_error_handler(static function (): bool {
+            return true;
+        }, \E_USER_DEPRECATED);
+
+        try {
+            $handler = new StreamHandler();
+            $request = new Request('GET', "https://$address/");
+            $options = ['verify' => false, 'timeout' => 10, 'stream_context' => $streamContext];
+
+            $response = $handler($request, $options + ['crypto_method' => \STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT])->wait();
+            self::assertSame('ok', (string) $response->getBody());
+
+            $this->expectException(ConnectException::class);
+            $handler($request, $options + ['crypto_method' => \STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT])->wait();
+        } finally {
+            \restore_error_handler();
+            $this->stopTlsHttpServer($process, $pipes, $certificate);
+        }
+    }
+
+    public static function tlsHandshakeStreamContextProvider(): iterable
+    {
+        yield 'no raw options' => [[]];
+        yield 'raw max_proto_version' => [['ssl' => ['max_proto_version' => null]]];
+    }
+
+    private function skipIfTlsHttpServerIsUnavailable(): void
+    {
+        if (\DIRECTORY_SEPARATOR === '\\') {
+            self::markTestSkipped('The TLS server fixture requires a POSIX environment.');
+        }
+        if (!\function_exists('proc_open')) {
+            self::markTestSkipped('The TLS server fixture requires proc_open().');
+        }
+        if (!\filter_var(\ini_get('allow_url_fopen'), \FILTER_VALIDATE_BOOLEAN)) {
+            self::markTestSkipped('The TLS server fixture requires allow_url_fopen.');
+        }
+    }
+
+    /**
+     * @return array{0: string, 1: string, 2: resource, 3: array<int, resource>}
+     */
+    private function startTlsHttpServer(?string $mode = null): array
+    {
+        $certificate = self::createSelfSignedCertificate();
+        $command = [\PHP_BINARY, __DIR__.'/tls-http-server.php', $certificate];
+        if ($mode !== null) {
+            $command[] = $mode;
+        }
+
+        $process = \proc_open(
+            $command,
+            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes
+        );
+        if (!\is_resource($process)) {
+            @\unlink($certificate);
+            self::fail('Unable to start the TLS server fixture.');
+        }
+
+        \stream_set_blocking($pipes[1], false);
+        \stream_set_blocking($pipes[2], false);
+        $output = '';
+        $lineEnd = false;
+        $deadline = \microtime(true) + 10;
+        while (\microtime(true) < $deadline) {
+            $chunk = \fread($pipes[1], 8192);
+            if ($chunk !== false) {
+                $output .= $chunk;
+                $lineEnd = \strpos($output, "\n");
+                if ($lineEnd !== false) {
+                    break;
+                }
+            }
+
+            $status = \proc_get_status($process);
+            if (!$status['running']) {
+                break;
+            }
+
+            \usleep(1000);
+        }
+
+        $address = $lineEnd === false
+            ? ''
+            : \trim(\substr($output, 0, $lineEnd), " \r\n");
+        if ($address === '') {
+            $error = \trim((string) \stream_get_contents($pipes[2]), " \r\n");
+            $this->stopTlsHttpServer($process, $pipes, $certificate);
+
+            self::fail('The TLS server fixture did not report an address'.($error !== '' ? ': '.\json_encode($error) : '.'));
+        }
+
+        return [$address, $certificate, $process, $pipes];
+    }
+
+    /**
+     * @param resource             $process
+     * @param array<int, resource> $pipes
+     */
+    private function stopTlsHttpServer($process, array $pipes, string $certificate): void
+    {
+        \proc_terminate($process);
+        foreach ($pipes as $pipe) {
+            \fclose($pipe);
+        }
+        \proc_close($process);
+        @\unlink($certificate);
+    }
+
+    /**
+     * Writes a throwaway self-signed certificate and key for the TLS server
+     * fixture to a temporary PEM file and returns its path.
+     */
+    private static function createSelfSignedCertificate(): string
+    {
+        $key = \openssl_pkey_new([
+            'private_key_type' => \OPENSSL_KEYTYPE_RSA,
+            'private_key_bits' => 2048,
+        ]);
+        if ($key === false) {
+            self::fail('Unable to generate a private key for the TLS server fixture.');
+        }
+
+        $csr = \openssl_csr_new(['commonName' => '127.0.0.1'], $key, ['digest_alg' => 'sha256']);
+        if ($csr === false) {
+            self::fail('Unable to generate a certificate signing request for the TLS server fixture.');
+        }
+
+        $certificate = \openssl_csr_sign($csr, null, $key, 1, ['digest_alg' => 'sha256']);
+        if ($certificate === false) {
+            self::fail('Unable to self-sign a certificate for the TLS server fixture.');
+        }
+
+        \openssl_x509_export($certificate, $certificatePem);
+        \openssl_pkey_export($key, $keyPem);
+
+        $path = \tempnam(\sys_get_temp_dir(), 'guzzle-test-tls-');
+        if ($path === false) {
+            self::fail('Unable to create a temporary certificate file.');
+        }
+
+        \file_put_contents($path, $certificatePem.$keyPem);
+
+        return $path;
+    }
+
+    /**
+     * @dataProvider cryptoMethodMaskProvider
+     */
+    public function testSetsCryptoMethodMaskWhenProtoConstantsUnavailable(int $cryptoMethod, int $expected)
+    {
+        if (\defined('STREAM_CRYPTO_PROTO_TLSv1_2')) {
+            self::markTestSkipped('PHP supports ssl.min_proto_version; degradation path not applicable.');
+        }
+
+        $res = $this->getSendResult(['crypto_method' => $cryptoMethod]);
+        $opts = \stream_context_get_options($res->getBody()->detach());
+        self::assertSame($expected, $opts['ssl']['crypto_method']);
+    }
+
+    public static function cryptoMethodMaskProvider(): iterable
+    {
+        yield 'TLS 1.0' => [\STREAM_CRYPTO_METHOD_TLSv1_0_CLIENT, (1 << 6) | \STREAM_CRYPTO_METHOD_TLSv1_0_CLIENT | \STREAM_CRYPTO_METHOD_TLSv1_1_CLIENT | \STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT];
+        yield 'TLS 1.1' => [\STREAM_CRYPTO_METHOD_TLSv1_1_CLIENT, (1 << 6) | \STREAM_CRYPTO_METHOD_TLSv1_1_CLIENT | \STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT];
+        yield 'TLS 1.2' => [\STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT, (1 << 6) | \STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT];
+    }
+
+    /**
+     * @dataProvider proxiedCryptoMethodProvider
+     */
+    public function testRejectsProxiedStreamCryptoMethodWhenProtoConstantsUnavailable(array $options)
+    {
+        if (\defined('STREAM_CRYPTO_PROTO_TLSv1_2')) {
+            self::markTestSkipped('PHP supports ssl.min_proto_version; degradation path not applicable.');
+        }
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Invalid crypto_method request option: minimum TLS version control through a proxy is not supported by your version of PHP');
+
+        $handler = new StreamHandler();
+        $handler(new Request('GET', 'https://example.com'), $options + [
+            'crypto_method' => \STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT,
+        ])->wait();
+    }
+
+    public static function proxiedCryptoMethodProvider(): iterable
+    {
+        yield 'proxy' => [['proxy' => 'http://127.0.0.1:8125']];
+        yield 'proxy by scheme' => [['proxy' => ['https' => 'http://127.0.0.1:8125']]];
+        yield 'stream context proxy' => [['stream_context' => ['http' => ['proxy' => 'tcp://127.0.0.1:8125']]]];
+    }
+
+    public function testAllowsProxiedStreamCryptoMethodTls10WhenProtoConstantsUnavailable()
+    {
+        if (\defined('STREAM_CRYPTO_PROTO_TLSv1_2')) {
+            self::markTestSkipped('PHP supports ssl.min_proto_version; degradation path not applicable.');
+        }
+
+        $this->expectException(ConnectException::class);
+
+        $handler = new StreamHandler();
+        $handler(new Request('GET', 'https://example.com'), [
+            'crypto_method' => \STREAM_CRYPTO_METHOD_TLSv1_0_CLIENT,
+            'proxy' => 'http://127.0.0.1:8125',
+        ])->wait();
+    }
+
+    public function testAllowsProxiedHttpStreamCryptoMethodWhenProtoConstantsUnavailable()
+    {
+        if (\defined('STREAM_CRYPTO_PROTO_TLSv1_2')) {
+            self::markTestSkipped('PHP supports ssl.min_proto_version; degradation path not applicable.');
+        }
+
+        $res = $this->getSendResult([
+            'crypto_method' => \STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT,
+            'proxy' => Server::$url,
+        ]);
+        $opts = \stream_context_get_options($res->getBody()->detach());
+        self::assertArrayHasKey('proxy', $opts['http']);
+    }
+
+    /**
+     * @dataProvider rawStreamContextTlsVersionProvider
+     */
+    public function testKeepsCryptoMethodMinimumWithRawStreamContextTlsVersions(array $ssl, string $expected)
+    {
+        if (!\defined('STREAM_CRYPTO_PROTO_TLSv1_2')) {
+            self::markTestSkipped('ssl.min_proto_version / STREAM_CRYPTO_PROTO_* require PHP 7.3+.');
+        }
+
+        \set_error_handler(static function (): bool {
+            return true;
+        }, \E_USER_DEPRECATED);
+
+        try {
+            $res = $this->getSendResult([
+                'crypto_method' => \STREAM_CRYPTO_METHOD_TLSv1_1_CLIENT,
+                'stream_context' => ['ssl' => \array_map('constant', $ssl)],
+            ]);
+        } finally {
+            \restore_error_handler();
+        }
+
+        $opts = \stream_context_get_options($res->getBody()->detach());
+        self::assertSame(\constant($expected), $opts['ssl']['min_proto_version']);
+    }
+
+    public static function rawStreamContextTlsVersionProvider(): iterable
+    {
+        yield 'lower min_proto_version' => [['min_proto_version' => 'STREAM_CRYPTO_PROTO_TLSv1_0'], 'STREAM_CRYPTO_PROTO_TLSv1_1'];
+        yield 'higher min_proto_version' => [['min_proto_version' => 'STREAM_CRYPTO_PROTO_TLSv1_2'], 'STREAM_CRYPTO_PROTO_TLSv1_2'];
+        yield 'max_proto_version' => [['max_proto_version' => 'STREAM_CRYPTO_PROTO_TLSv1_1'], 'STREAM_CRYPTO_PROTO_TLSv1_1'];
+        yield 'lower crypto_method' => [['crypto_method' => 'STREAM_CRYPTO_METHOD_SSLv23_CLIENT'], 'STREAM_CRYPTO_PROTO_TLSv1_1'];
+        yield 'higher crypto_method' => [['crypto_method' => 'STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT'], 'STREAM_CRYPTO_PROTO_TLSv1_2'];
+        yield 'higher crypto_method with min_proto_version' => [['crypto_method' => 'STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT', 'min_proto_version' => 'STREAM_CRYPTO_PROTO_TLSv1_1'], 'STREAM_CRYPTO_PROTO_TLSv1_1'];
+    }
+
+    /**
+     * @dataProvider rawStreamContextCryptoMethodProvider
+     */
+    public function testKeepsCryptoMethodMinimumWithRawStreamContextCryptoMethodWhenProtoConstantsUnavailable(int $raw, int $expected)
+    {
+        if (\defined('STREAM_CRYPTO_PROTO_TLSv1_2')) {
+            self::markTestSkipped('PHP supports ssl.min_proto_version; degradation path not applicable.');
+        }
+
+        \set_error_handler(static function (): bool {
+            return true;
+        }, \E_USER_DEPRECATED);
+
+        try {
+            $res = $this->getSendResult([
+                'crypto_method' => \STREAM_CRYPTO_METHOD_TLSv1_1_CLIENT,
+                'stream_context' => ['ssl' => ['crypto_method' => $raw]],
+            ]);
+        } finally {
+            \restore_error_handler();
+        }
+
+        $opts = \stream_context_get_options($res->getBody()->detach());
+        self::assertSame($expected, $opts['ssl']['crypto_method']);
+    }
+
+    public static function rawStreamContextCryptoMethodProvider(): iterable
+    {
+        yield 'lower versions' => [\STREAM_CRYPTO_METHOD_TLSv1_0_CLIENT | \STREAM_CRYPTO_METHOD_TLSv1_1_CLIENT, (1 << 6) | \STREAM_CRYPTO_METHOD_TLSv1_1_CLIENT];
+        yield 'higher version' => [\STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT, \STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT];
+    }
+
+    /**
+     * @dataProvider rawStreamContextTlsMaximumProvider
+     */
+    public function testRejectsCryptoMethodAboveRawStreamContextTlsVersions(string $key, string $value)
+    {
+        if (!\defined($value)) {
+            self::markTestSkipped('ssl.max_proto_version / STREAM_CRYPTO_PROTO_* require PHP 7.3+.');
+        }
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Invalid crypto_method request option: minimum TLS version must be less than or equal to the maximum TLS version allowed by stream_context');
+
+        \set_error_handler(static function (): bool {
+            return true;
+        }, \E_USER_DEPRECATED);
+
+        try {
+            $this->getSendResult([
+                'crypto_method' => \STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT,
+                'stream_context' => ['ssl' => [$key => \constant($value)]],
+            ]);
+        } finally {
+            \restore_error_handler();
+        }
+    }
+
+    public static function rawStreamContextTlsMaximumProvider(): iterable
+    {
+        yield 'max_proto_version' => ['max_proto_version', 'STREAM_CRYPTO_PROTO_TLSv1_1'];
+        yield 'crypto_method' => ['crypto_method', 'STREAM_CRYPTO_METHOD_TLSv1_1_CLIENT'];
     }
 
     public function testSetsCryptoMethodMaxTls12()
@@ -1218,10 +1925,10 @@ class StreamHandlerTest extends TestCase
         ]);
     }
 
-    public function testSetsCryptoMethodMinAndMaxAcrossNamespaces()
+    public function testSetsCryptoMethodMinAndMax()
     {
         if (!\defined('STREAM_CRYPTO_PROTO_TLSv1_2')) {
-            self::markTestSkipped('ssl.max_proto_version / STREAM_CRYPTO_PROTO_* require PHP 7.3+.');
+            self::markTestSkipped('ssl.min_proto_version / ssl.max_proto_version / STREAM_CRYPTO_PROTO_* require PHP 7.3+.');
         }
 
         $res = $this->getSendResult([
@@ -1231,7 +1938,7 @@ class StreamHandlerTest extends TestCase
 
         $opts = \stream_context_get_options($res->getBody()->detach());
 
-        self::assertSame(\STREAM_CRYPTO_METHOD_TLSv1_0_CLIENT, $opts['http']['crypto_method']);
+        self::assertSame(\STREAM_CRYPTO_PROTO_TLSv1_0, $opts['ssl']['min_proto_version']);
         self::assertSame(\STREAM_CRYPTO_PROTO_TLSv1_2, $opts['ssl']['max_proto_version']);
     }
 
@@ -1478,6 +2185,19 @@ class StreamHandlerTest extends TestCase
         self::assertTrue($called);
     }
 
+    public function testDebugAttributeRedactsRequestUriPassword()
+    {
+        $this->queueRes();
+        $f = \fopen('php://temp', 'w+');
+        $handler = new StreamHandler();
+        $request = new Request('GET', (new Psr7\Uri(Server::$url.'?foo=bar'))->withUserInfo('user', 'secret'));
+        $handler($request, ['debug' => $f])->wait();
+        \fseek($f, 0);
+        $contents = \stream_get_contents($f);
+        self::assertStringContainsString('<GET http://user:***@127.0.0.1:8126/?foo=bar> [CONNECT]', $contents);
+        self::assertStringNotContainsString('secret', $contents);
+    }
+
     public function testEmitsProgressInformation()
     {
         $called = [];
@@ -1530,6 +2250,73 @@ class StreamHandlerTest extends TestCase
         self::assertTrue($opts['http']['request_fulluri']);
         self::assertSame('127.0.0.1:0', $opts['socket']['bindto']);
         self::assertSame('DEFAULT', $opts['ssl']['ciphers']);
+    }
+
+    public function testExcludesUriFragmentFromFullRequestUri()
+    {
+        $this->queueRes();
+        $handler = new StreamHandler();
+        $request = new Request('GET', Server::$url.'foo?baz=bar#fragment');
+        $response = $handler($request, [
+            'stream' => true,
+            'stream_context' => [
+                'http' => [
+                    'request_fulluri' => true,
+                ],
+            ],
+        ])->wait();
+        self::assertSame(Server::$url.'foo?baz=bar', $response->getBody()->getMetadata('uri'));
+    }
+
+    public function testReturnsLastResponseWhenRawStreamContextFollowsRedirects(): void
+    {
+        Server::flush();
+        Server::enqueue([
+            new Response(301, ['Location' => Server::$url.'first', 'Content-Length' => '0']),
+            new Response(302, ['Location' => Server::$url.'second', 'Content-Length' => '0']),
+            new Response(200, ['Foo' => 'Bar', 'Content-Length' => '8'], 'hi there'),
+        ]);
+        $handler = new StreamHandler();
+
+        $deprecation = self::captureDeprecation(static function () use ($handler): void {
+            $response = $handler(
+                new Request('GET', Server::$url),
+                ['stream_context' => ['http' => ['follow_location' => 1]]]
+            )->wait();
+
+            self::assertSame(200, $response->getStatusCode());
+            self::assertSame('Bar', $response->getHeaderLine('Foo'));
+            self::assertFalse($response->hasHeader('Location'));
+            self::assertSame('hi there', (string) $response->getBody());
+        });
+
+        self::assertNotNull($deprecation);
+        self::assertStringContainsString('stream_context.http.follow_location', $deprecation);
+        self::assertCount(3, Server::received());
+    }
+
+    public function testRejectsSecondFinalResponseWhenRawStreamContextDoesNotFollowRedirects(): void
+    {
+        $handler = new StreamHandler();
+        $ref = new \ReflectionObject($handler);
+        $createResponse = $ref->getMethod('createResponse');
+        if (\PHP_VERSION_ID < 80100) {
+            $createResponse->setAccessible(true);
+        }
+
+        $promise = $createResponse->invoke(
+            $handler,
+            new Request('GET', 'http://example.com'),
+            ['stream_context' => ['http' => ['follow_location' => 0]]],
+            \fopen('php://temp', 'r+'),
+            ['HTTP/1.1 302 Found', 'Location: /', 'HTTP/1.1 200 OK'],
+            null
+        );
+
+        $this->expectException(RequestException::class);
+        $this->expectExceptionMessage('An error was encountered while creating the response');
+
+        $promise->wait();
     }
 
     public function testEnsuresThatStreamContextIsAnArray()
@@ -1911,6 +2698,30 @@ class StreamHandlerTest extends TestCase
         }
     }
 
+    /**
+     * @dataProvider cutOffResponseHeadersProvider
+     */
+    public function testRejectsResponseHeadersCutOffByConnectionClose(string $bytes)
+    {
+        Server::flush();
+        Server::enqueueRawBytes($bytes);
+        $handler = new StreamHandler();
+
+        try {
+            $handler(new Request('GET', Server::$url), [])->wait();
+            self::fail('Expected RequestException');
+        } catch (RequestException $e) {
+            self::assertSame('The connection closed before a complete response header block was received', $e->getMessage());
+            self::assertNull($e->getResponse());
+        }
+    }
+
+    public static function cutOffResponseHeadersProvider(): iterable
+    {
+        yield 'inside a header line' => ["HTTP/1.1 200 OK\r\nFoo: Ba"];
+        yield 'before the empty line' => ["HTTP/1.1 200 OK\r\nFoo: Bar\r\n"];
+    }
+
     public function testHandlesInvalidStatusCodeGracefully()
     {
         $handler = new StreamHandler();
@@ -2054,6 +2865,22 @@ class StreamHandlerTest extends TestCase
                 'HTTP://user:pass@proxy.example.com:8125',
                 ['proxy' => 'tcp://proxy.example.com:8125', 'auth' => 'Basic '.\base64_encode('user:pass')],
             ],
+            'percent-encoded credentials' => [
+                'http://user%40example.org:p%40ss@proxy.example.com:8125',
+                ['proxy' => 'tcp://proxy.example.com:8125', 'auth' => 'Basic '.\base64_encode('user@example.org:p@ss')],
+            ],
+            'percent-encoded colon in username only' => [
+                'http://user%3Aname@proxy.example.com:8125',
+                ['proxy' => 'tcp://proxy.example.com:8125', 'auth' => 'Basic '.\base64_encode('user:name:')],
+            ],
+            'percent-encoded slash and percent sign decoded once' => [
+                'http://user:a%2Fb%2525@proxy.example.com:8125',
+                ['proxy' => 'tcp://proxy.example.com:8125', 'auth' => 'Basic '.\base64_encode('user:a/b%25')],
+            ],
+            'percent-encoded space and literal plus sign' => [
+                'http://user:a%20b+c@proxy.example.com:8125',
+                ['proxy' => 'tcp://proxy.example.com:8125', 'auth' => 'Basic '.\base64_encode('user:a b+c')],
+            ],
             'raw transport unchanged' => [
                 'ssl://proxy.example.com:8125',
                 ['proxy' => 'ssl://proxy.example.com:8125', 'auth' => null],
@@ -2167,6 +2994,29 @@ class StreamHandlerTest extends TestCase
         $uri->method('getScheme')->willReturn('http');
         $uri->method('getHost')->willReturn('blocked.example.com@127.0.0.1');
         $uri->method('__toString')->willReturn('http://blocked.example.com@127.0.0.1:'.Server::$port.'/');
+
+        $handler = new StreamHandler();
+        $request = (new Request('GET', Server::$url))->withUri($uri, true);
+
+        try {
+            $handler($request, [])->wait();
+            self::fail('Must throw a RequestException.');
+        } catch (RequestException $e) {
+            self::assertStringContainsString('must not contain a URI authority delimiter', $e->getMessage());
+        }
+
+        self::assertSame([], Server::received());
+    }
+
+    public function testDoesNotTransferAForeignUriHostWithBracketsAroundAnIpv4Address(): void
+    {
+        Server::flush();
+        Server::enqueue([new Response(200)]);
+
+        $uri = $this->createMock(UriInterface::class);
+        $uri->method('getScheme')->willReturn('http');
+        $uri->method('getHost')->willReturn('[127.0.0.1]');
+        $uri->method('__toString')->willReturn('http://[127.0.0.1]:'.Server::$port.'/');
 
         $handler = new StreamHandler();
         $request = (new Request('GET', Server::$url))->withUri($uri, true);

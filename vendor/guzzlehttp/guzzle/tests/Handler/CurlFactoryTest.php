@@ -183,13 +183,19 @@ class CurlFactoryTest extends TestCase
         ]);
         $factory = new CurlFactory(1);
         $easy = null;
+        $previousVersionInfo = self::setCurlVersionInfo(['version' => '8.17.0', 'features' => 0]);
 
         try {
-            $easy = $factory->create(new Psr7\Request('HEAD', Server::$url, [], $body), []);
+            $easy = $factory->create(new Psr7\Request('HEAD', Server::$url, ['Expect' => '100-Continue'], $body), []);
 
             self::assertTrue($_SERVER['_curl'][\CURLOPT_NOBODY]);
             self::assertArrayNotHasKey(\CURLOPT_CUSTOMREQUEST, $_SERVER['_curl']);
+
+            self::receiveCurlHeaders($easy, ["HTTP/1.1 200 OK\r\n", "\r\n"]);
+
+            self::assertArrayNotHasKey(\CURLOPT_FORBID_REUSE, $_SERVER['_curl']);
         } finally {
+            self::setCurlVersionInfo($previousVersionInfo);
             if ($easy !== null) {
                 $factory->release($easy);
             }
@@ -358,6 +364,60 @@ class CurlFactoryTest extends TestCase
         }
     }
 
+    public function testDeprecatesRawSslOptionsOnAffectedCurlVersion(): void
+    {
+        $deprecation = null;
+        $previousVersionInfo = self::setCurlVersionInfo(['version' => '7.83.0', 'features' => 0]);
+        \set_error_handler(static function (int $severity, string $message) use (&$deprecation): bool {
+            $deprecation = $message;
+
+            return true;
+        }, \E_USER_DEPRECATED);
+
+        try {
+            $factory = new CurlFactory(3);
+            $easy = $factory->create(
+                new Psr7\Request('GET', Server::$url),
+                ['curl' => [\CURLOPT_SSL_OPTIONS => \CURLSSLOPT_ALLOW_BEAST]]
+            );
+            $factory->release($easy);
+        } finally {
+            \restore_error_handler();
+            self::setCurlVersionInfo($previousVersionInfo);
+        }
+
+        self::assertNotNull($deprecation, 'Expected a deprecation for raw CURLOPT_SSL_OPTIONS on libcurl older than 7.83.1.');
+        self::assertStringContainsString('CURLOPT_SSL_OPTIONS', $deprecation);
+        self::assertStringContainsString('on libcurl older than 7.83.1 is deprecated', $deprecation);
+        self::assertStringContainsString('guzzlehttp/guzzle 8.0 will reject this configuration', $deprecation);
+        self::assertSame(\CURLSSLOPT_ALLOW_BEAST, $_SERVER['_curl'][\CURLOPT_SSL_OPTIONS]);
+    }
+
+    public function testDoesNotDeprecateRawSslOptionsOnFixedCurlVersion(): void
+    {
+        $deprecation = null;
+        $previousVersionInfo = self::setCurlVersionInfo(['version' => '7.83.1', 'features' => 0]);
+        \set_error_handler(static function (int $severity, string $message) use (&$deprecation): bool {
+            $deprecation = $message;
+
+            return true;
+        }, \E_USER_DEPRECATED);
+
+        try {
+            $factory = new CurlFactory(3);
+            $easy = $factory->create(
+                new Psr7\Request('GET', Server::$url),
+                ['curl' => [\CURLOPT_SSL_OPTIONS => \CURLSSLOPT_ALLOW_BEAST]]
+            );
+            $factory->release($easy);
+        } finally {
+            \restore_error_handler();
+            self::setCurlVersionInfo($previousVersionInfo);
+        }
+
+        self::assertNull($deprecation);
+    }
+
     public function testRejectsCurlProxyHeaderEntriesContainingNewlines(): void
     {
         $proxyHeaderOption = self::proxyHeaderOption();
@@ -510,6 +570,65 @@ class CurlFactoryTest extends TestCase
         self::normalizeCurlHeaderOptions($conf);
 
         self::assertSame(['Accept: application/json'], $conf[\CURLOPT_HTTPHEADER]);
+    }
+
+    /**
+     * @dataProvider headerFieldWithNulProvider
+     */
+    public function testRejectsAHeaderFieldWithANulByteFromACustomRequest(string $name, string $value): void
+    {
+        $factory = new CurlFactory(3);
+
+        $this->expectException(RequestException::class);
+        $this->expectExceptionMessage('Request header fields must not contain a NUL byte.');
+
+        $factory->create(self::requestWithUnvalidatedHeader($name, $value), []);
+    }
+
+    public static function headerFieldWithNulProvider(): iterable
+    {
+        yield 'name with nul' => ["X-Foo\0", 'bar'];
+        yield 'value with nul' => ['X-Foo', "bar\0baz"];
+    }
+
+    /**
+     * @dataProvider invalidHeaderNameProvider
+     */
+    public function testRejectsAnInvalidHeaderNameFromACustomRequest(string $name): void
+    {
+        $factory = new CurlFactory(3);
+
+        $this->expectException(RequestException::class);
+        $this->expectExceptionMessage('Request header names must be valid HTTP tokens.');
+
+        $factory->create(self::requestWithUnvalidatedHeader($name, 'bar'), []);
+    }
+
+    public static function invalidHeaderNameProvider(): iterable
+    {
+        yield 'empty' => [''];
+        yield 'colon' => ['Content-Length:'];
+        yield 'colon and value' => ['X-Other: value; X-Rest'];
+        yield 'trailing space' => ['Content-Length '];
+    }
+
+    /**
+     * @dataProvider headerFieldWithLineBreakProvider
+     */
+    public function testRejectsAHeaderFieldWithALineBreakFromACustomRequestAsACurlHeaderEntry(string $name, string $value): void
+    {
+        $factory = new CurlFactory(3);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('CURLOPT_HTTPHEADER entries must not contain a carriage return or line feed.');
+
+        $factory->create(self::requestWithUnvalidatedHeader($name, $value), []);
+    }
+
+    public static function headerFieldWithLineBreakProvider(): iterable
+    {
+        yield 'name with crlf' => ["X-Foo\r\nX-Injected", 'bar'];
+        yield 'invalid name and value with crlf' => ['X-Other: value; X-Rest', "bar\r\nX-Injected: value"];
     }
 
     public function testAppliesConfiguredCurlShareHandle(): void
@@ -1534,6 +1653,139 @@ class CurlFactoryTest extends TestCase
         $f->create(new Psr7\Request('GET', 'https://example.com'), ['proxy' => $proxy]);
     }
 
+    public static function proxyWithMissingOrAmbiguousHostProvider(): iterable
+    {
+        yield 'credentials only' => [['proxy' => 'http://user:secret@']];
+        yield 'credentials only, scheme-less' => [['proxy' => 'user:secret@']];
+        yield 'credentials and a slash' => [['proxy' => 'http://user:secret@/']];
+        yield 'slash only' => [['proxy' => 'http:///']];
+        yield 'port only' => [['proxy' => 'http://:3128']];
+        yield 'port only, scheme-less' => [['proxy' => ':3128']];
+        yield 'dot host' => [['proxy' => 'http://.']];
+        yield 'dot host with a port' => [['proxy' => 'http://user:secret@.:3128']];
+        yield 'dot host with a slash' => [['proxy' => 'http://./']];
+        yield 'empty brackets' => [['proxy' => 'socks5://user:secret@[]:1080']];
+        yield 'dot host in brackets' => [['proxy' => 'http://[.]:3128']];
+        yield 'open bracket' => [['proxy' => 'http://[']];
+        yield 'no host after the first at sign' => [['proxy' => 'http://user:se@:cret@proxy.example.com:3128']];
+        yield 'another host after the first at sign' => [['proxy' => 'http://user:p@other.example:8080@proxy.example.com:3128']];
+        yield 'raw proxy' => [['curl' => [\CURLOPT_PROXY => 'http://user:secret@']]];
+
+        if (\defined('CURLOPT_PRE_PROXY')) {
+            yield 'raw pre-proxy' => [['curl' => [(int) \constant('CURLOPT_PRE_PROXY') => 'socks5://user:secret@']]];
+        }
+    }
+
+    /**
+     * @dataProvider proxyWithMissingOrAmbiguousHostProvider
+     */
+    public function testRejectsProxiesWithMissingOrAmbiguousHost(array $options): void
+    {
+        $this->expectException(RequestException::class);
+        $this->expectExceptionMessage('The proxy URL is malformed.');
+
+        $f = new CurlFactory(3);
+        $f->create(new Psr7\Request('GET', 'https://example.com'), $options);
+    }
+
+    public function testRejectsProxyWithEmptyUsernameOnAffectedCurlVersion(): void
+    {
+        $this->expectException(RequestException::class);
+        $this->expectExceptionMessage('Proxy URLs with an empty username are not supported by the installed libcurl; libcurl 7.31.0 or newer is required.');
+
+        self::createOnFactory(new CurlFactory(3), '7.30.0', 'https://example.com', [
+            'proxy' => 'http://:secret@proxy.example.com:3128',
+        ]);
+    }
+
+    public function testAllowsProxyWithEmptyUsernameOnFixedCurlVersion(): void
+    {
+        self::createOnFactory(new CurlFactory(3), '7.31.0', 'https://example.com', [
+            'proxy' => 'http://:secret@proxy.example.com:3128',
+        ]);
+
+        self::assertSame('http://:secret@proxy.example.com:3128', $_SERVER['_curl'][\CURLOPT_PROXY]);
+    }
+
+    public function testAllowsProxyWithUsernameOnAffectedCurlVersion(): void
+    {
+        self::createOnFactory(new CurlFactory(3), '7.30.0', 'https://example.com', [
+            'proxy' => 'http://user:secret@proxy.example.com:3128',
+        ]);
+
+        self::assertSame('http://user:secret@proxy.example.com:3128', $_SERVER['_curl'][\CURLOPT_PROXY]);
+    }
+
+    public static function undecodableProxyCredentialsProvider(): iterable
+    {
+        yield 'password' => [['proxy' => 'http://user:secret%0A@proxy.example.com:3128']];
+        yield 'username' => [['proxy' => 'socks5://user%00:secret@proxy.example.com:1080']];
+        yield 'lowercase hex, scheme-less' => [['proxy' => 'user:secret%1f@proxy.example.com:3128']];
+        yield 'proxy array' => [['proxy' => ['https' => 'http://user:secret%0A@proxy.example.com:3128']]];
+        yield 'raw proxy' => [['curl' => [\CURLOPT_PROXY => 'http://user:secret%0A@proxy.example.com:3128']]];
+
+        if (\defined('CURLOPT_PRE_PROXY')) {
+            yield 'raw pre-proxy' => [['curl' => [(int) \constant('CURLOPT_PRE_PROXY') => 'socks5://user:secret%0A@proxy.example.com:1080']]];
+        }
+    }
+
+    /**
+     * @dataProvider undecodableProxyCredentialsProvider
+     */
+    public function testRejectsProxyCredentialsWithEncodedControlCharacters(array $options): void
+    {
+        $this->expectException(RequestException::class);
+        $this->expectExceptionMessage('Proxy credentials must not contain percent-encoded control characters.');
+
+        $f = new CurlFactory(3);
+        $f->create(new Psr7\Request('GET', 'https://example.com'), $options);
+    }
+
+    public function testRejectsEnvironmentProxyCredentialsWithEncodedControlCharacters(): void
+    {
+        $this->expectException(RequestException::class);
+        $this->expectExceptionMessage('Proxy credentials must not contain percent-encoded control characters.');
+
+        self::withProxyEnvironment(['https_proxy' => 'http://user:secret%0A@proxy.example.com:3128'], static function (): void {
+            $f = new CurlFactory(3);
+            $f->create(new Psr7\Request('GET', 'https://example.com'), []);
+        });
+    }
+
+    public static function decodableProxyCredentialsProvider(): iterable
+    {
+        yield 'space' => ['http://user:sec%20ret@proxy.example.com:3128'];
+        yield 'delete' => ['http://user:secret%7F@proxy.example.com:3128'];
+        yield 'incomplete escape' => ['http://user:secret%1@proxy.example.com:3128'];
+        yield 'encoded percent sign' => ['http://user:secret%250A@proxy.example.com:3128'];
+        yield 'zone identifier' => ['http://user:secret@[fe80::1%10]:3128'];
+    }
+
+    /**
+     * @dataProvider decodableProxyCredentialsProvider
+     */
+    public function testAllowsOtherPercentEncodedProxyCredentials(string $proxy): void
+    {
+        $f = new CurlFactory(3);
+        $f->create(new Psr7\Request('GET', 'https://example.com'), ['proxy' => $proxy]);
+
+        self::assertSame($proxy, $_SERVER['_curl'][\CURLOPT_PROXY]);
+    }
+
+    public function testDoesNotRejectBypassedProxyCredentialsWithEncodedControlCharacters(): void
+    {
+        $f = new CurlFactory(3);
+        $f->create(new Psr7\Request('GET', 'https://example.com'), [
+            'proxy' => [
+                'https' => 'http://user:secret%0A@proxy.example.com:3128',
+                'no' => ['example.com'],
+            ],
+        ]);
+
+        self::assertSame('', $_SERVER['_curl'][\CURLOPT_PROXY]);
+        self::assertNoProxyOption('*');
+    }
+
     public static function rejectedHttpsProxyEnvironmentProvider(): array
     {
         return [
@@ -1568,7 +1820,11 @@ class CurlFactoryTest extends TestCase
     {
         return [
             ['http://proxy.example.com:3128'],
+            ['http://proxy.example.com.:3128'],
+            ['http://proxy.example.com:3128/'],
+            ['http:///proxy.example.com:3128'],
             ['127.0.0.1:8125'],
+            ['http://user:secret@[::1]:3128'],
             ['socks5://proxy.example.com:1080'],
             [''],
         ];
@@ -1665,6 +1921,78 @@ class CurlFactoryTest extends TestCase
         }
     }
 
+    public function testRedactsPreProxyCredentialsInCurlErrorMessages(): void
+    {
+        if (!\defined('CURLOPT_PRE_PROXY')) {
+            self::markTestSkipped('CURLOPT_PRE_PROXY is not available.');
+        }
+
+        $handler = new Handler\CurlHandler();
+
+        try {
+            $handler(new Psr7\Request('GET', Server::$url), [
+                'proxy' => 'http://127.0.0.1:1',
+                'curl' => [(int) \constant('CURLOPT_PRE_PROXY') => 'foo://user:secret@127.0.0.1:1'],
+            ])->wait();
+            self::fail('Expected a transfer exception');
+        } catch (\GuzzleHttp\Exception\TransferException $e) {
+            self::assertStringNotContainsString('secret', $e->getMessage());
+            if (\strpos($e->getMessage(), 'foo://') !== false) {
+                self::assertStringContainsString('foo://user:***@127.0.0.1:1', $e->getMessage());
+            }
+        }
+    }
+
+    /**
+     * @dataProvider preProxyBesideProxyCredentialsProvider
+     */
+    public function testRedactsPreProxyCredentialsBesideProxyCredentials(string $proxy, string $preProxy, string $error, string $expected): void
+    {
+        if (!\defined('CURLOPT_PRE_PROXY')) {
+            self::markTestSkipped('CURLOPT_PRE_PROXY is not available.');
+        }
+
+        $factory = new CurlFactory(1);
+        $easy = $factory->create(new Psr7\Request('GET', Server::$url), [
+            'proxy' => $proxy,
+            'curl' => [(int) \constant('CURLOPT_PRE_PROXY') => $preProxy],
+        ]);
+        $easy->errno = \CURLE_COULDNT_CONNECT;
+
+        $reason = self::rejectionReason($easy, ['errno' => $easy->errno, 'error' => $error]);
+
+        self::assertSame($expected, $reason->getHandlerContext()['error']);
+        self::assertStringContainsString('cURL error 7: '.$expected.' (see', $reason->getMessage());
+    }
+
+    public static function preProxyBesideProxyCredentialsProvider(): iterable
+    {
+        yield 'the same credentials' => [
+            'http://user:secret@127.0.0.1:1',
+            'foo://user:secret@127.0.0.1:1',
+            "Unsupported proxy scheme for 'foo://user:secret@127.0.0.1:1'",
+            "Unsupported proxy scheme for 'foo://user:***@127.0.0.1:1'",
+        ];
+        yield 'a password that ends with the proxy credentials' => [
+            'http://user:secret@127.0.0.1:1',
+            'foo://alice:prefixuser:secret@127.0.0.1:1',
+            "Unsupported proxy scheme for 'foo://alice:prefixuser:secret@127.0.0.1:1'",
+            "Unsupported proxy scheme for 'foo://alice:***",
+        ];
+        yield 'a password cut off at a byte the proxy user starts with' => [
+            'http://alice:one@127.0.0.1:1',
+            'foo://bob:'.\str_repeat('a', 300).'@127.0.0.1:1',
+            \substr("Unsupported proxy scheme for 'foo://bob:".\str_repeat('a', 300), 0, 255),
+            "Unsupported proxy scheme for 'foo://***",
+        ];
+        yield 'a proxy password that ends with the pre-proxy credentials' => [
+            'foo://alice:prefixuser:secret@127.0.0.1:1',
+            'socks5://user:secret@127.0.0.1:1',
+            "Unsupported proxy scheme for 'foo://alice:prefixuser:secret@127.0.0.1:1'",
+            "Unsupported proxy scheme for 'foo://alice:***",
+        ];
+    }
+
     public function testRedactsProxyCredentialsWhenProxyDefeatsUrlParsing(): void
     {
         $handler = new Handler\CurlHandler();
@@ -1707,6 +2035,16 @@ class CurlFactoryTest extends TestCase
         self::assertSame('Failed to connect via http://user:***@proxy.example.com:8125', $redacted);
     }
 
+    public function testRedactsProxyCredentialsWhenProxySchemeContainsPlusSign(): void
+    {
+        $proxy = 'foo+bar://user:secret@proxy.example.com:8125';
+
+        $redacted = self::redactProxyUserInfo('Failed to connect via '.$proxy, $proxy);
+
+        self::assertStringNotContainsString('secret', $redacted);
+        self::assertSame('Failed to connect via foo+bar://***@proxy.example.com:8125', $redacted);
+    }
+
     public function testRedactsProxyCredentialsContainingRawControlBytes(): void
     {
         $proxy = "http://user:se\x01cr\x7Fet@proxy.example.com:8125";
@@ -1715,6 +2053,46 @@ class CurlFactoryTest extends TestCase
 
         self::assertStringNotContainsString("se\x01cr\x7Fet", $redacted);
         self::assertSame('Failed to connect via http://user:***@proxy.example.com:8125', $redacted);
+    }
+
+    /**
+     * @dataProvider proxyCredentialsCutOffByCurlProvider
+     */
+    public function testRedactsProxyCredentialsCutOffByCurl(string $proxy, string $expected): void
+    {
+        $redacted = self::redactProxyUserInfo(\substr("Unsupported proxy syntax in '".$proxy."'", 0, 255), $proxy);
+
+        self::assertSame("Unsupported proxy syntax in '".$expected, $redacted);
+    }
+
+    public static function proxyCredentialsCutOffByCurlProvider(): iterable
+    {
+        yield 'inside a password with an at sign' => ['http://user:x@'.\str_repeat('s', 300).'@proxy.example.com:99999', 'http://***'];
+        yield 'after a password that ends like the user name' => ['http://user:'.\str_repeat('s', 210).'user@proxy.example.com:8125', 'http://***'];
+        yield 'after the userinfo when it ends like it begins' => ['http://user:x@'.\str_repeat('s', 205).'user:x@proxy.example.com:8125', 'http://user:***@'];
+        yield 'without a scheme' => ['user:'.\str_repeat('s', 300).'@proxy.example.com:8125', '***'];
+    }
+
+    /**
+     * @dataProvider proxyCredentialsNamedAsHostByCurlProvider
+     */
+    public function testRedactsProxyCredentialsNamedAsHostByCurl(string $proxy, string $error, string $expected): void
+    {
+        self::assertSame($expected, self::redactProxyUserInfo($error, $proxy));
+    }
+
+    public static function proxyCredentialsNamedAsHostByCurlProvider(): iterable
+    {
+        yield 'after the first at sign' => ['http://user:se@pro@proxy.example.com:8125', 'Could not resolve proxy: pro@proxy.example.com', 'Could not resolve proxy: ***@proxy.example.com'];
+        yield 'after the first of three at signs' => ['http://user:s@cr@et@proxy.example.com:8125', 'Could not resolve proxy: cr@et@proxy.example.com', 'Could not resolve proxy: ***@proxy.example.com'];
+        yield 'with a separator after the first at sign' => ['http://user:p@ss/word@proxy.example.com:8125', 'Could not resolve proxy: ss/word@proxy.example.com', 'Could not resolve proxy: ***@proxy.example.com'];
+        yield 'before a path with an at sign' => ['http://user:se@cret@proxy.example.com:8125/health@check', 'Could not resolve proxy: cret@proxy.example.com', 'Could not resolve proxy: ***@proxy.example.com'];
+        yield 'percent-encoded' => ['http://user:se@cr%2565t@proxy.example.com:8125', 'Could not resolve proxy: cr%2565t@proxy.example.com', 'Could not resolve proxy: ***@proxy.example.com'];
+        yield 'percent-decoded' => ['http://user:se@cr%2565t@proxy.example.com:8125', 'Could not resolve proxy: cr%65t@proxy.example.com', 'Could not resolve proxy: ***@proxy.example.com'];
+        yield 'percent-decoded twice' => ['http://user:se@cr%2565t@proxy.example.com:8125', 'Could not resolve proxy: cret@proxy.example.com', 'Could not resolve proxy: ***@proxy.example.com'];
+        yield 'not in an error that has the whole proxy' => ['user:se@cret@proxy.example.com:8125', "Unsupported proxy syntax in 'user:se@cret@proxy.example.com:8125'", "Unsupported proxy syntax in 'user:***@proxy.example.com:8125'"];
+        yield 'not in an error that has another URL' => ['http://user:se@cret@proxy.example.com:8125', 'Failed for http://user:se%40cret@example.com/', 'Failed for http://user:se%40cret@example.com/'];
+        yield 'not without anything after the at sign' => ['http://user:secret@@proxy.example.com:8125', 'Could not resolve proxy: @proxy.example.com', 'Could not resolve proxy: @proxy.example.com'];
     }
 
     public function testRedactsUnparsableProxyCredentialsIndependentlyOfCurlErrorText(): void
@@ -1767,18 +2145,20 @@ class CurlFactoryTest extends TestCase
     /**
      * @dataProvider proxyParseableAtProvider
      */
-    public function testLeavesCurlErrorsUntouchedForParseableProxiesWithAtPastTheAuthority(string $proxy): void
+    public function testRedactsCurlErrorsForParseableProxiesWithAtPastTheAuthority(string $proxy, string $expected): void
     {
-        $error = "Failed to connect via '".$proxy."'";
+        $redacted = self::redactProxyUserInfo("Failed to connect via '".$proxy."'", $proxy);
 
-        self::assertSame($error, self::redactProxyUserInfo($error, $proxy));
+        self::assertSame("Failed to connect via '".$expected."'", $redacted);
     }
 
     public static function proxyParseableAtProvider(): iterable
     {
-        yield 'at sign in path' => ['http://proxy.example.com:8125/health@check'];
-        yield 'at sign in query' => ['http://proxy.example.com:8125?q=user@example.com'];
-        yield 'at sign in fragment' => ['http://proxy.example.com:8125#frag@ment'];
+        yield 'at sign in path' => ['http://proxy.example.com:8125/health@check', 'http://proxy.example.com:8125/***@check'];
+        yield 'at sign in query' => ['http://proxy.example.com:8125?q=user@example.com', 'http://proxy.example.com:8125?***@example.com'];
+        yield 'at sign in fragment' => ['http://proxy.example.com:8125#frag@ment', 'http://proxy.example.com:8125#***@ment'];
+        yield 'password that begins with a slash' => ["http://user:/se@cret\n@proxy.example.com:8125", 'http://user:/***@proxy.example.com:8125'];
+        yield 'empty userinfo' => ['http://@proxy.example.com:8125', 'http://@proxy.example.com:8125'];
     }
 
     public function testLeavesCurlErrorsUntouchedForProxiesWithoutCredentials(): void
@@ -1786,6 +2166,13 @@ class CurlFactoryTest extends TestCase
         $error = 'Failed to connect to proxy.example.com:8125';
 
         self::assertSame($error, self::redactProxyUserInfo($error, 'http://proxy.example.com:8125'));
+    }
+
+    public function testLeavesCurlErrorsUntouchedThatDoNotRepeatTheProxy(): void
+    {
+        $error = 'Failed to connect to example.com/health@check';
+
+        self::assertSame($error, self::redactProxyUserInfo($error, 'http://proxy.example.com:8125/health@check'));
     }
 
     /**
@@ -1802,6 +2189,7 @@ class CurlFactoryTest extends TestCase
             'errno' => $easy->errno,
             'error' => "Unsupported proxy syntax in '".$proxy."'",
             'total_time' => 1.5,
+            'url' => 'http://user:secret@example.com/',
         ];
 
         $reason = self::rejectionReason($easy, $ctx);
@@ -1813,6 +2201,7 @@ class CurlFactoryTest extends TestCase
         self::assertStringNotContainsString('secret', $context['error']);
         self::assertSame("Unsupported proxy syntax in 'http://user:***@proxy.example.com:8125'", $context['error']);
         self::assertSame(1.5, $context['total_time']);
+        self::assertSame('http://user:***@example.com/', $context['url']);
     }
 
     public static function handlerContextErrorBranchProvider(): iterable
@@ -1859,6 +2248,61 @@ class CurlFactoryTest extends TestCase
         ]);
 
         self::assertSame('', $reason->getHandlerContext()['error']);
+    }
+
+    /**
+     * @dataProvider handlerContextUrlProvider
+     */
+    public function testRedactsPasswordInHandlerContextUrls(string $url, string $expected): void
+    {
+        $factory = new CurlFactory(1);
+        $easy = $factory->create(new Psr7\Request('GET', Server::$url), []);
+        $easy->errno = \CURLE_COULDNT_CONNECT;
+
+        $reason = self::rejectionReason($easy, [
+            'errno' => $easy->errno,
+            'error' => 'Connection timed out after 1000 ms',
+            'url' => $url,
+            'redirect_url' => $url,
+        ]);
+
+        $context = $reason->getHandlerContext();
+        self::assertSame($expected, $context['url']);
+        self::assertSame($expected, $context['redirect_url']);
+    }
+
+    public static function handlerContextUrlProvider(): iterable
+    {
+        yield 'user and password' => ['http://user:secret@example.com:8125/a?b=c', 'http://user:***@example.com:8125/a?b=c'];
+        yield 'colon and at sign in the path' => ['http://user:secret@example.com/a:b@c', 'http://user:***@example.com/a:b@c'];
+        yield 'at sign in the password' => ['http://user:se@cret@example.com/', 'http://user:***@example.com/'];
+        yield 'empty password' => ['http://user:@example.com/', 'http://user:***@example.com/'];
+        yield 'empty user' => ['http://:secret@example.com/', 'http://:***@example.com/'];
+        yield 'URL in the query' => ['http://user:secret@example.com/?next=http://b:c@d/', 'http://user:***@example.com/?next=http://b:c@d/'];
+        yield 'user only' => ['http://user@example.com:8125/', 'http://user@example.com:8125/'];
+        yield 'user only without a port' => ['http://user@example.com/', 'http://user@example.com/'];
+        yield 'no user info' => ['http://example.com:8125/a:b@c', 'http://example.com:8125/a:b@c'];
+        yield 'colon and at sign in the query' => ['http://example.com:8125?a:b@c', 'http://example.com:8125?a:b@c'];
+        yield 'colon and at sign in the fragment' => ['http://example.com:8125#a:b@c', 'http://example.com:8125#a:b@c'];
+        yield 'no scheme or user info' => ['example.com:8125?a=http://b:c@d/', 'example.com:8125?a=http://b:c@d/'];
+    }
+
+    public function testRedactsPasswordWithoutSchemeInHandlerContextUrlOnly(): void
+    {
+        $factory = new CurlFactory(1);
+        $easy = $factory->create(new Psr7\Request('GET', Server::$url), []);
+        $easy->errno = \CURLE_COULDNT_CONNECT;
+
+        $reason = self::rejectionReason($easy, [
+            'errno' => $easy->errno,
+            'error' => 'Connection timed out after 1000 ms',
+            'url' => 'user:secret@example.com:8125/a',
+            'redirect_url' => 'mailto:someone@example.com',
+        ]);
+
+        $context = $reason->getHandlerContext();
+        self::assertSame('user:***@example.com:8125/a', $context['url']);
+        self::assertSame('mailto:someone@example.com', $context['redirect_url']);
     }
 
     /**
@@ -2678,6 +3122,7 @@ class CurlFactoryTest extends TestCase
         $request->method('getProtocolVersion')->willReturn('1.1');
         $request->method('getHeaders')->willReturn(['Host' => ['example.com']]);
         $request->method('getHeader')->willReturn(["Basic dXNlcm5hbWU6cGFzc3dvcmQ=\r\nX-Injected: yes"]);
+        $request->method('getHeaderLine')->willReturn('');
         $request->method('hasHeader')->willReturn(false);
         $request->method('getBody')->willReturn(Psr7\Utils::streamFor(''));
 
@@ -3079,6 +3524,25 @@ class CurlFactoryTest extends TestCase
 
         $factory->release($second);
         self::assertCount(1, self::readIdleHandles($factory));
+    }
+
+    public function testRejectedProxyDoesNotPurgeIdleHandles(): void
+    {
+        $factory = new CurlFactory(3);
+
+        $first = self::createOnFactory($factory, '8.19.0', 'https://example.com', [
+            'proxy' => 'http://user1:pass1@proxy.example.com:8080',
+        ]);
+        $factory->release($first);
+
+        try {
+            self::createOnFactory($factory, '8.19.0', 'https://example.com', [
+                'proxy' => 'http://user2:pass2%0A@proxy.example.com:8080',
+            ]);
+            self::fail('Expected RequestException');
+        } catch (RequestException $e) {
+            self::assertCount(1, self::readIdleHandles($factory));
+        }
     }
 
     public function testReleaseDropsHandleFromSupersededOwner(): void
@@ -4315,6 +4779,40 @@ class CurlFactoryTest extends TestCase
         self::assertEquals(\CURL_HTTP_VERSION_1_1, $_SERVER['_curl'][\CURLOPT_HTTP_VERSION]);
     }
 
+    /**
+     * @dataProvider methodWithLineBreakProvider
+     */
+    public function testRejectsMethodWithLineBreak(string $method): void
+    {
+        $factory = new CurlFactory(3);
+        $request = self::requestWithMethod($method);
+
+        try {
+            $factory->create($request, []);
+            self::fail('Must throw a RequestException.');
+        } catch (RequestException $e) {
+            self::assertSame($request, $e->getRequest());
+            self::assertSame('HTTP method must not contain a carriage return or line feed.', $e->getMessage());
+        }
+    }
+
+    public static function methodWithLineBreakProvider(): iterable
+    {
+        yield 'crlf' => ["GET /other HTTP/1.1\r\nX-Injected: value\r\nX-Ignored:"];
+        yield 'line feed' => ["GET\n"];
+        yield 'carriage return' => ["GET\r/other"];
+    }
+
+    public function testRejectsMethodWithNulWhenSettingTheCurlOption(): void
+    {
+        $factory = new CurlFactory(3);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Unable to set cURL option CURLOPT_CUSTOMREQUEST');
+
+        $factory->create(self::requestWithMethod("GE\0T"), []);
+    }
+
     public function testMultiplexWaitSetsPipewaitForHttp2Requests()
     {
         if (!CurlVersion::supportsHttp2() || !CurlVersion::supportsMultiplex()) {
@@ -5252,6 +5750,21 @@ class CurlFactoryTest extends TestCase
         self::assertEquals('foo', (string) $sent->getBody());
     }
 
+    public function testRemovesContentLengthCaseVariantsFromCustomRequest()
+    {
+        $factory = new CurlFactory(3);
+        $request = new class('PUT', Server::$url, ['Content-Length' => '3'], 'foo') extends Psr7\Request {
+            public function getHeaders(): array
+            {
+                return parent::getHeaders() + ['CONTENT-LENGTH' => ['1']];
+            }
+        };
+
+        $factory->create($request, []);
+
+        self::assertNotContains('CONTENT-LENGTH: 1', $_SERVER['_curl'][\CURLOPT_HTTPHEADER]);
+    }
+
     public function testSendsPostWithNoBodyOrDefaultContentType()
     {
         Server::flush();
@@ -5313,6 +5826,146 @@ class CurlFactoryTest extends TestCase
         self::assertEquals('200', $res->getStatusCode());
     }
 
+    public function testRetriesWhenCurlResendsBodyWithoutRewinding()
+    {
+        if (\PHP_VERSION_ID < 80117 || (\PHP_VERSION_ID >= 80200 && \PHP_VERSION_ID < 80204)) {
+            self::markTestSkipped('The read callback cannot abort a transfer on this PHP version.');
+        }
+
+        $callHandler = false;
+
+        $fn = static function ($r, $options) use (&$callHandler) {
+            $callHandler = true;
+
+            return P\Create::promiseFor(new Psr7\Response());
+        };
+
+        $bd = Psr7\Utils::streamFor('test');
+
+        $factory = new CurlFactory(1);
+        $easy = $factory->create(new Psr7\Request('PUT', Server::$url, [], $bd), []);
+        $read = $_SERVER['_curl'][\CURLOPT_READFUNCTION];
+        $header = $_SERVER['_curl'][\CURLOPT_HEADERFUNCTION];
+
+        self::assertSame('te', $read($easy->handle, null, 2));
+        // libcurl moves the redirect time when it restarts a request, so a
+        // handle that followed a redirect stands in for a restarted one.
+        $easy->handle = self::createRedirectedHandle();
+        self::assertSame(0x10000000, $read($easy->handle, null, 2));
+        self::assertSame(-1, $header($easy->handle, "HTTP/1.1 200 OK\r\n"));
+
+        $easy->errno = \CURLE_ABORTED_BY_CALLBACK;
+        $res = CurlFactory::finish($fn, $easy, $factory)->wait();
+
+        self::assertTrue($callHandler);
+        self::assertSame(0, $bd->tell());
+        self::assertEquals('200', $res->getStatusCode());
+    }
+
+    public function testDoesNotRetryWhenCurlResendsBodyWithoutRewindingAndReadCallbackCannotAbort()
+    {
+        if (\PHP_VERSION_ID >= 80204 || (\PHP_VERSION_ID >= 80117 && \PHP_VERSION_ID < 80200)) {
+            self::markTestSkipped('The read callback can abort a transfer on this PHP version.');
+        }
+
+        $callHandler = false;
+        $stats = [];
+
+        $fn = static function ($r, $options) use (&$callHandler) {
+            $callHandler = true;
+
+            return P\Create::promiseFor(new Psr7\Response());
+        };
+
+        $bd = Psr7\Utils::streamFor('test');
+
+        $factory = new CurlFactory(1);
+        $easy = $factory->create(new Psr7\Request('PUT', Server::$url, [], $bd), [
+            'on_stats' => static function (TransferStats $transferStats) use (&$stats) {
+                $stats[] = $transferStats->getHandlerErrorData();
+            },
+        ]);
+        $read = $_SERVER['_curl'][\CURLOPT_READFUNCTION];
+        $header = $_SERVER['_curl'][\CURLOPT_HEADERFUNCTION];
+
+        self::assertSame('te', $read($easy->handle, null, 2));
+        $easy->handle = self::createRedirectedHandle();
+        // PHP takes this for the end of the body, so the request goes out
+        // again with an empty body and the server answers it.
+        self::assertSame(0x10000000, $read($easy->handle, null, 2));
+        self::assertSame(-1, $header($easy->handle, "HTTP/1.1 200 OK\r\n"));
+
+        $easy->errno = \CURLE_WRITE_ERROR;
+
+        try {
+            CurlFactory::finish($fn, $easy, $factory)->wait();
+
+            self::fail('Expected RequestException');
+        } catch (RequestException $e) {
+            self::assertStringContainsString('cURL error 65', $e->getMessage());
+            self::assertStringContainsString('The request was not retried because the server may have processed it with an empty body', $e->getMessage());
+            self::assertNull($e->getResponse());
+        }
+
+        self::assertFalse($callHandler);
+        self::assertSame([65], $stats);
+        self::assertFalse(isset($easy->handle));
+    }
+
+    public function testAllowsCurlToResendBodyWhenNoBytesWereRead()
+    {
+        $bd = Psr7\FnStream::decorate(Psr7\Utils::streamFor(''), [
+            'getSize' => static function () {
+                return null;
+            },
+        ]);
+
+        $factory = new CurlFactory(1);
+        $easy = $factory->create(new Psr7\Request('PUT', Server::$url, [], $bd), []);
+        $read = $_SERVER['_curl'][\CURLOPT_READFUNCTION];
+
+        self::assertSame('', $read($easy->handle, null, 2));
+        $easy->handle = self::createRedirectedHandle();
+        self::assertSame('', $read($easy->handle, null, 2));
+        self::assertFalse($easy->bodyRewindSkipped);
+    }
+
+    public function testStopsCurlResendingBodyThatWasReadToItsDeclaredLength()
+    {
+        $bd = Psr7\Utils::streamFor(\str_repeat('a', 1000000));
+
+        $factory = new CurlFactory(1);
+        $easy = $factory->create(new Psr7\Request('PUT', Server::$url, ['Content-Length' => '1000000'], $bd), []);
+        $read = $_SERVER['_curl'][\CURLOPT_READFUNCTION];
+
+        self::assertSame(1000000, \strlen($read($easy->handle, null, 1000000)));
+        $easy->handle = self::createRedirectedHandle();
+        self::assertSame(0x10000000, $read($easy->handle, null, 2));
+        self::assertTrue($easy->bodyRewindSkipped);
+    }
+
+    public function testAllowsCurlToResendBodyWhenRawSeekFunctionIsSet()
+    {
+        if (!\defined('CURLOPT_SEEKFUNCTION')) {
+            self::markTestSkipped('CURLOPT_SEEKFUNCTION is not available.');
+        }
+
+        $factory = new CurlFactory(1);
+        $easy = $factory->create(new Psr7\Request('PUT', Server::$url, [], 'test'), [
+            'curl' => [
+                (int) \constant('CURLOPT_SEEKFUNCTION') => static function () {
+                    return 0;
+                },
+            ],
+        ]);
+        $read = $_SERVER['_curl'][\CURLOPT_READFUNCTION];
+
+        self::assertSame('te', $read($easy->handle, null, 2));
+        $easy->handle = self::createRedirectedHandle();
+        self::assertSame('st', $read($easy->handle, null, 2));
+        self::assertFalse($easy->bodyRewindSkipped);
+    }
+
     public function testFailsWhenRetryMoreThanThreeTimes()
     {
         $factory = new CurlFactory(1);
@@ -5331,6 +5984,267 @@ class CurlFactoryTest extends TestCase
         $this->expectException(RequestException::class);
         $this->expectExceptionMessage('The cURL request was retried 3 times');
         $p->wait(true);
+    }
+
+    public function testDoesNotRetryWhenResponseHeadersAreCutOff()
+    {
+        $called = false;
+        $fn = static function ($request, $options) use (&$called) {
+            $called = true;
+
+            return P\Create::promiseFor(new Psr7\Response());
+        };
+
+        $factory = new CurlFactory(1);
+        $easy = $factory->create(new Psr7\Request('PUT', Server::$url, [], 'test'), []);
+        $easy->headers = ['HTTP/1.1 200 OK'];
+
+        try {
+            CurlFactory::finish($fn, $easy, $factory)->wait();
+            self::fail('Expected RequestException');
+        } catch (RequestException $e) {
+            self::assertStringContainsString('cURL error 0: The connection closed before a complete response header block was received', $e->getMessage());
+        }
+
+        self::assertFalse($called);
+    }
+
+    public function testDoesNotRetryWhenHeadersKeptFromTheHeaderCallbackWereReceived()
+    {
+        Server::flush();
+        Server::enqueue([new Psr7\Response(204)]);
+        $called = false;
+        $fn = static function ($request, $options) use (&$called) {
+            $called = true;
+
+            return P\Create::promiseFor(new Psr7\Response());
+        };
+
+        $factory = new CurlFactory(1);
+        $easy = $factory->create(new Psr7\Request('PUT', Server::$url, [], 'test'), []);
+        // libcurl counts these header bytes but the handle never sees them,
+        // as with a suppressed proxy CONNECT reply.
+        \curl_setopt($easy->handle, \CURLOPT_HEADERFUNCTION, static function ($ch, $h) {
+            return \strlen($h);
+        });
+        \curl_exec($easy->handle);
+
+        try {
+            CurlFactory::finish($fn, $easy, $factory)->wait();
+            self::fail('Expected RequestException');
+        } catch (RequestException $e) {
+            self::assertStringContainsString('cURL error 0: The connection closed before a complete response header block was received', $e->getMessage());
+        }
+
+        self::assertFalse($called);
+    }
+
+    public function testRetriesWhenRequestWasSentAndNothingWasReceived()
+    {
+        Server::flush();
+        Server::enqueueRawBytes('');
+        $called = false;
+        $fn = static function ($request, $options) use (&$called) {
+            $called = true;
+
+            return P\Create::promiseFor(new Psr7\Response());
+        };
+
+        $factory = new CurlFactory(1);
+        $easy = $factory->create(new Psr7\Request('PUT', Server::$url, [], 'test'), []);
+        // The connection closes without a reply, which libcurl < 7.61.1
+        // reports as success on a reused connection.
+        \curl_exec($easy->handle);
+        self::assertGreaterThan(0, \curl_getinfo($easy->handle, \CURLINFO_REQUEST_SIZE));
+        self::assertSame(0, \curl_getinfo($easy->handle, \CURLINFO_HEADER_SIZE));
+
+        self::assertSame(200, CurlFactory::finish($fn, $easy, $factory)->wait()->getStatusCode());
+        self::assertTrue($called);
+    }
+
+    public function testRefusesReplayOfExpectContinueRequest()
+    {
+        $factory = new CurlFactory(1);
+        $factory->create(new Psr7\Request('PUT', Server::$url, ['Expect' => '100-Continue'], 'test'), []);
+
+        self::assertSame(0, $_SERVER['_curl'][\CURLOPT_MAXREDIRS]);
+    }
+
+    public static function replayingRequestProvider(): iterable
+    {
+        yield 'no expectation' => [[], []];
+        yield 'challenge-response authentication' => [['Expect' => '100-Continue'], ['curl' => [\CURLOPT_HTTPAUTH => \CURLAUTH_DIGEST]]];
+        yield 'proxy challenge-response authentication' => [['Expect' => '100-Continue'], ['curl' => [\CURLOPT_PROXYAUTH => \CURLAUTH_DIGEST]]];
+        yield 'raw redirect following' => [['Expect' => '100-Continue'], ['curl' => [\CURLOPT_FOLLOWLOCATION => true]]];
+        yield 'raw header list' => [['Expect' => '100-Continue'], ['curl' => [\CURLOPT_HTTPHEADER => ['X-Foo: bar']]]];
+    }
+
+    /**
+     * @dataProvider replayingRequestProvider
+     */
+    public function testKeepsReplayOfRequest(array $headers, array $options)
+    {
+        $factory = new CurlFactory(1);
+        $factory->create(new Psr7\Request('PUT', Server::$url, $headers, 'test'), $options);
+
+        self::assertArrayNotHasKey(\CURLOPT_MAXREDIRS, $_SERVER['_curl']);
+    }
+
+    public function testReturnsExpectationFailedResponseWhenReplayWasRefused()
+    {
+        $factory = new CurlFactory(1);
+        $handler = static function () {
+            return P\Create::promiseFor(new Psr7\Response());
+        };
+        $stats = null;
+        $easy = $factory->create(new Psr7\Request('PUT', Server::$url, ['Expect' => '100-Continue'], 'test'), [
+            'on_stats' => static function (TransferStats $transferStats) use (&$stats) {
+                $stats = $transferStats;
+            },
+        ]);
+        // Simulate libcurl refusing to replay (errno 47) after a 417 response
+        // whose body it discarded.
+        $easy->errno = \CURLE_TOO_MANY_REDIRECTS;
+        $easy->response = new Psr7\Response(417, ['Content-Length' => '5', 'Content-Encoding' => 'gzip', 'X-Foo' => 'bar']);
+
+        $response = CurlFactory::finish($handler, $easy, $factory)->wait();
+
+        self::assertSame(417, $response->getStatusCode());
+        self::assertSame(['X-Foo' => ['bar']], $response->getHeaders());
+        self::assertInstanceOf(TransferStats::class, $stats);
+        self::assertSame($response, $stats->getResponse());
+        self::assertSame(0, $stats->getHandlerErrorData());
+    }
+
+    public function testKeepsRedirectLimitErrorWhenResponseIsNotExpectationFailed()
+    {
+        $factory = new CurlFactory(1);
+        $handler = static function () {
+            return P\Create::promiseFor(new Psr7\Response());
+        };
+        $easy = $factory->create(new Psr7\Request('PUT', Server::$url, ['Expect' => '100-Continue'], 'test'), []);
+        // Simulate libcurl reaching the redirect limit (errno 47) on a redirect.
+        $easy->errno = \CURLE_TOO_MANY_REDIRECTS;
+        $easy->response = new Psr7\Response(302, ['Location' => Server::$url]);
+
+        $this->expectException(RequestException::class);
+        $this->expectExceptionMessage('cURL error 47');
+        CurlFactory::finish($handler, $easy, $factory)->wait();
+    }
+
+    public function testForbidsConnectionReuseAfterExpectationFailedResponse()
+    {
+        $factory = new CurlFactory(1);
+        $easy = $factory->create(new Psr7\Request('PUT', Server::$url, ['Expect' => '100-Continue'], 'test'), []);
+        // Unlike the 2xx case, the 417 does not depend on the libcurl version.
+        $previousVersionInfo = self::setCurlVersionInfo(['version' => '8.18.0', 'features' => 0]);
+
+        try {
+            self::receiveCurlHeaders($easy, ["HTTP/1.1 417 Expectation Failed\r\n", "\r\n"]);
+        } finally {
+            self::setCurlVersionInfo($previousVersionInfo);
+        }
+
+        self::assertTrue($_SERVER['_curl'][\CURLOPT_FORBID_REUSE]);
+    }
+
+    public static function reusableConnectionResponseProvider(): iterable
+    {
+        yield 'no expectation' => [[], "HTTP/1.1 417 Expectation Failed\r\n"];
+        yield 'another status' => [['Expect' => '100-Continue'], "HTTP/1.1 401 Unauthorized\r\n"];
+        yield 'HTTP/2' => [['Expect' => '100-Continue'], "HTTP/2 417 \r\n"];
+    }
+
+    /**
+     * @dataProvider reusableConnectionResponseProvider
+     */
+    public function testKeepsConnectionReuseAfterResponse(array $headers, string $statusLine)
+    {
+        $factory = new CurlFactory(1);
+        $easy = $factory->create(new Psr7\Request('PUT', Server::$url, $headers, 'test'), []);
+
+        self::receiveCurlHeaders($easy, [$statusLine, "\r\n"]);
+
+        self::assertArrayNotHasKey(\CURLOPT_FORBID_REUSE, $_SERVER['_curl']);
+    }
+
+    public static function successBeforeRequestBodyProvider(): iterable
+    {
+        yield 'at once' => [["HTTP/1.1 200 OK\r\n", "\r\n"]];
+        yield 'another 2xx status' => [["HTTP/1.1 204 No Content\r\n", "\r\n"]];
+        yield 'after another interim response' => [["HTTP/1.1 103 Early Hints\r\n", "\r\n", "HTTP/1.1 200 OK\r\n", "\r\n"]];
+        yield 'after a 100 response to an attempt refused on HTTP/2' => [["HTTP/2 100 \r\n", "\r\n", "HTTP/1.1 200 OK\r\n", "\r\n"]];
+        yield 'after a 100 response to an earlier attempt' => [["HTTP/1.1 100 Continue\r\n", "\r\n", "HTTP/1.1 401 Unauthorized\r\n", "\r\n", "HTTP/1.1 200 OK\r\n", "\r\n"]];
+    }
+
+    /**
+     * @dataProvider successBeforeRequestBodyProvider
+     */
+    public function testForbidsConnectionReuseAfterSuccessBeforeRequestBody(array $headers)
+    {
+        $factory = new CurlFactory(1);
+        $easy = $factory->create(new Psr7\Request('PUT', Server::$url, ['Expect' => '100-Continue'], 'test'), []);
+        $previousVersionInfo = self::setCurlVersionInfo(['version' => '8.17.0', 'features' => 0]);
+
+        try {
+            self::receiveCurlHeaders($easy, $headers);
+        } finally {
+            self::setCurlVersionInfo($previousVersionInfo);
+        }
+
+        self::assertTrue($_SERVER['_curl'][\CURLOPT_FORBID_REUSE]);
+    }
+
+    public static function reusableConnectionSuccessProvider(): iterable
+    {
+        yield 'a protocol switch' => ['8.17.0', [], 'test', ["HTTP/1.1 101 Switching Protocols\r\n", "\r\n"], []];
+        yield 'an error response' => ['8.17.0', [], 'test', ["HTTP/1.1 401 Unauthorized\r\n", "\r\n"], []];
+        yield 'libcurl that sends the request body' => ['8.18.0', [], 'test', ["HTTP/1.1 200 OK\r\n", "\r\n"], []];
+        yield 'after a 100 response' => ['8.17.0', [], 'test', ["HTTP/1.1 100 Continue\r\n", "\r\n", "HTTP/1.1 200 OK\r\n", "\r\n"], []];
+        yield 'after a 100 response and another interim response' => ['8.17.0', [], 'test', ["HTTP/1.1 100 Continue\r\n", "\r\n", "HTTP/1.1 103 Early Hints\r\n", "\r\n", "HTTP/1.1 200 OK\r\n", "\r\n"], []];
+        yield 'proxy CONNECT reply' => ['8.17.0', ['proxy' => 'http://bar.com'], 'test', ["HTTP/1.1 200 Connection established\r\n", "\r\n"], []];
+        yield 'no request body' => ['8.17.0', [], '', ["HTTP/1.1 200 OK\r\n", "\r\n"], []];
+        yield 'request body sent' => ['8.17.0', [], 'test', ["HTTP/1.1 200 OK\r\n", "\r\n"], [\CURLINFO_SIZE_UPLOAD => 4.0]];
+    }
+
+    /**
+     * @dataProvider reusableConnectionSuccessProvider
+     */
+    public function testKeepsConnectionReuseAfterSuccess(string $version, array $options, string $body, array $headers, array $info)
+    {
+        $factory = new CurlFactory(1);
+        $easy = $factory->create(new Psr7\Request('PUT', Server::$url, ['Expect' => '100-Continue'], $body), $options);
+        $previousVersionInfo = self::setCurlVersionInfo(['version' => $version, 'features' => 0]);
+        $_SERVER['curl_getinfo'] = $info;
+
+        try {
+            self::receiveCurlHeaders($easy, $headers);
+        } finally {
+            unset($_SERVER['curl_getinfo']);
+            self::setCurlVersionInfo($previousVersionInfo);
+        }
+
+        self::assertArrayNotHasKey(\CURLOPT_FORBID_REUSE, $_SERVER['_curl']);
+    }
+
+    public function testOpensNewConnectionAfterExpectationFailedResponse()
+    {
+        Server::flush();
+        Server::enqueue([new Psr7\Response(417), new Psr7\Response(200), new Psr7\Response(200)]);
+        $handler = new Handler\CurlHandler();
+        $ports = [];
+        $options = ['on_stats' => static function (TransferStats $stats) use (&$ports) {
+            $ports[] = $stats->getHandlerStat('local_port');
+        }];
+
+        $handler(new Psr7\Request('PUT', Server::$url, ['Expect' => '100-Continue'], 'test'), $options)->wait();
+        $handler(new Psr7\Request('GET', Server::$url), $options)->wait();
+        $handler(new Psr7\Request('GET', Server::$url), $options)->wait();
+
+        // libcurl 7.75.0 to 7.78.0 reports -1 for a reused connection.
+        self::assertGreaterThan(0, $ports[1]);
+        self::assertNotSame($ports[0], $ports[1]);
+        self::assertContains($ports[2], [$ports[1], -1]);
     }
 
     public function testHandles100Continue()
@@ -5399,6 +6313,38 @@ class CurlFactoryTest extends TestCase
         self::assertIsCallable($_SERVER['_curl'][\CURLOPT_READFUNCTION]);
     }
 
+    public static function rawProgressOptionProvider(): iterable
+    {
+        yield 'CURLOPT_NOPROGRESS' => [[\CURLOPT_NOPROGRESS => false]];
+
+        yield 'CURLOPT_PROGRESSFUNCTION' => [[\CURLOPT_PROGRESSFUNCTION => static function () {
+        }]];
+
+        yield 'null CURLOPT_PROGRESSFUNCTION' => [[\CURLOPT_PROGRESSFUNCTION => null]];
+
+        if (\defined('CURLOPT_XFERINFOFUNCTION')) {
+            yield 'CURLOPT_XFERINFOFUNCTION' => [[(int) \constant('CURLOPT_XFERINFOFUNCTION') => static function () {
+            }]];
+        }
+    }
+
+    /**
+     * @dataProvider rawProgressOptionProvider
+     */
+    public function testStreamingBodyLeavesRawProgressOptionsAlone(array $curl)
+    {
+        $f = new CurlFactory(3);
+        $bd = Psr7\FnStream::decorate(Psr7\Utils::streamFor('foo'), [
+            'getSize' => static function () {
+                return null;
+            },
+        ]);
+        $request = new Psr7\Request('PUT', Server::$url, [], $bd);
+        $f->create($request, ['curl' => $curl]);
+        self::assertSame($curl[\CURLOPT_NOPROGRESS] ?? null, $_SERVER['_curl'][\CURLOPT_NOPROGRESS] ?? null);
+        self::assertSame($curl[\CURLOPT_PROGRESSFUNCTION] ?? null, $_SERVER['_curl'][\CURLOPT_PROGRESSFUNCTION] ?? null);
+    }
+
     public function testBoundsStreamingBodyReadsToDeclaredContentLength()
     {
         $declaredLength = 1000000;
@@ -5416,6 +6362,58 @@ class CurlFactoryTest extends TestCase
             self::assertSame('', $callback($easy->handle, null, 600000));
             self::assertSame($declaredLength, $body->tell());
             self::assertSame('tail', $body->getContents());
+        } finally {
+            $factory->release($easy);
+        }
+    }
+
+    public static function streamingBodyEndProvider(): iterable
+    {
+        yield 'before the declared length' => [500000, '1000000', true];
+        yield 'at the declared length' => [1000000, '1000000', false];
+        yield 'without a declared length' => [600000, null, false];
+    }
+
+    /**
+     * @dataProvider streamingBodyEndProvider
+     */
+    public function testForbidsConnectionReuseOnlyWhenStreamingBodyEndsBeforeDeclaredContentLength(int $size, ?string $declaredLength, bool $forbidden)
+    {
+        $body = Psr7\Utils::streamFor(\str_repeat('x', $size));
+        $factory = new CurlFactory(1);
+        $request = new Psr7\Request('PUT', Server::$url, $declaredLength === null ? [] : ['Content-Length' => $declaredLength], $body);
+        $easy = $factory->create($request, []);
+
+        try {
+            $callback = $_SERVER['_curl'][\CURLOPT_READFUNCTION];
+
+            self::assertSame(\min($size, 600000), \strlen($callback($easy->handle, null, 600000)));
+            self::assertArrayNotHasKey(\CURLOPT_FORBID_REUSE, $_SERVER['_curl']);
+            self::assertSame(\max($size - 600000, 0), \strlen($callback($easy->handle, null, 600000)));
+            self::assertSame('', $callback($easy->handle, null, 600000));
+            self::assertSame($forbidden, $_SERVER['_curl'][\CURLOPT_FORBID_REUSE] ?? false);
+        } finally {
+            $factory->release($easy);
+        }
+    }
+
+    public function testForbidsConnectionReuseWhenStreamingBodyReadThrows()
+    {
+        $sentinel = new \Error('read failed');
+        $body = Psr7\FnStream::decorate(Psr7\Utils::streamFor(\str_repeat('x', 1000000)), [
+            'read' => static function () use ($sentinel) {
+                throw $sentinel;
+            },
+        ]);
+        $factory = new CurlFactory(1);
+        $request = new Psr7\Request('PUT', Server::$url, ['Content-Length' => '1000000'], $body);
+        $easy = $factory->create($request, []);
+
+        try {
+            $_SERVER['_curl'][\CURLOPT_READFUNCTION]($easy->handle, null, 600000);
+
+            self::assertSame($sentinel, $easy->callbackException);
+            self::assertTrue($_SERVER['_curl'][\CURLOPT_FORBID_REUSE]);
         } finally {
             $factory->release($easy);
         }
@@ -5453,6 +6451,88 @@ class CurlFactoryTest extends TestCase
         self::assertCount(3, self::readIdleHandles($f));
         $f->release($easy4);
         self::assertCount(3, self::readIdleHandles($f));
+    }
+
+    public function testRemovesCallbacksFromDiscardedHandle(): void
+    {
+        $f = new CurlFactory(0);
+        $closed = false;
+        $body = Psr7\FnStream::decorate(Psr7\Utils::streamFor('test'), [
+            'close' => static function () use (&$closed): void {
+                $closed = true;
+            },
+        ]);
+        $easy = $f->create(new Psr7\Request('PUT', Server::$url, [], $body), []);
+        // Held, so that the body is only freed if the handle lost its callbacks.
+        $handle = $easy->handle;
+        $f->release($easy);
+        self::assertCount(0, self::readIdleHandles($f));
+        unset($easy, $body, $_SERVER['_curl']);
+        self::assertTrue($closed);
+    }
+
+    public static function failedRewindProvider(): iterable
+    {
+        yield 'libcurl that keeps failing' => ['8.14.1', 0];
+        yield 'libcurl that forgets the rewind' => ['8.16.0', 1];
+    }
+
+    /**
+     * @dataProvider failedRewindProvider
+     */
+    public function testPoolsHandleAfterFailedRewindUnlessLibcurlKeepsFailing(string $curlVersion, int $pooled): void
+    {
+        $previousVersionInfo = self::setCurlVersionInfo(['version' => $curlVersion, 'features' => 0]);
+
+        try {
+            $f = new CurlFactory(3);
+            $easy = $f->create(new Psr7\Request('GET', Server::$url), []);
+            $easy->errno = 65;
+            $f->release($easy);
+            self::assertCount($pooled, self::readIdleHandles($f));
+        } finally {
+            self::setCurlVersionInfo($previousVersionInfo);
+        }
+    }
+
+    public static function streamedUploadOutcomeProvider(): iterable
+    {
+        yield 'completed' => ['8.14.1', true, 0, new Psr7\Response(), 1];
+        yield 'failed' => ['8.14.1', true, \CURLE_OPERATION_TIMEOUTED, null, 0];
+        yield 'replay refused' => ['8.14.1', true, \CURLE_TOO_MANY_REDIRECTS, new Psr7\Response(417), 0];
+        yield 'replay refused before the body was read' => ['8.14.1', false, \CURLE_TOO_MANY_REDIRECTS, new Psr7\Response(417), 1];
+        yield 'failed on a libcurl that forgets the rewind' => ['8.16.0', true, \CURLE_OPERATION_TIMEOUTED, null, 1];
+    }
+
+    /**
+     * @dataProvider streamedUploadOutcomeProvider
+     */
+    public function testPoolsHandleUnlessLibcurlMayKeepRewindPending(string $curlVersion, bool $bodyRead, int $errno, ?ResponseInterface $response, int $pooled)
+    {
+        $previousVersionInfo = self::setCurlVersionInfo(['version' => $curlVersion, 'features' => 0]);
+
+        try {
+            $f = new CurlFactory(3);
+            $handler = static function () {
+                return P\Create::promiseFor(new Psr7\Response());
+            };
+            $body = Psr7\FnStream::decorate(Psr7\Utils::streamFor('test'), [
+                'getSize' => static function () {
+                    return null;
+                },
+            ]);
+            $easy = $f->create(new Psr7\Request('PUT', Server::$url, ['Expect' => '100-Continue'], $body), []);
+            if ($bodyRead) {
+                // Simulate libcurl reading from the body before the transfer ended.
+                $_SERVER['_curl'][\CURLOPT_READFUNCTION]($easy->handle, null, 2);
+            }
+            $easy->errno = $errno;
+            $easy->response = $response;
+            CurlFactory::finish($handler, $easy, $f)->wait(false);
+            self::assertCount($pooled, self::readIdleHandles($f));
+        } finally {
+            self::setCurlVersionInfo($previousVersionInfo);
+        }
     }
 
     public function testRejectsPromiseWhenCreateResponseFails()
@@ -5739,6 +6819,518 @@ class CurlFactoryTest extends TestCase
         }
     }
 
+    public static function earlierResponseProvider(): iterable
+    {
+        yield 'interim response' => [
+            ["HTTP/1.1 103 Early Hints\r\n", "Link: </style.css>; rel=preload\r\n", "\r\n"],
+        ];
+        yield 'proxy connect response' => [
+            ["HTTP/1.1 200 Connection established\r\n", "\r\n"],
+        ];
+        yield 'authentication challenge' => [
+            ["HTTP/1.1 401 Unauthorized\r\n", "WWW-Authenticate: Negotiate\r\n", "\r\n"],
+        ];
+        yield 'authentication challenge with a trailer' => [
+            ["HTTP/1.1 401 Unauthorized\r\n", "WWW-Authenticate: Negotiate\r\n", "\r\n", "Foo: bar\r\n"],
+        ];
+    }
+
+    /**
+     * @dataProvider earlierResponseProvider
+     *
+     * @param list<string> $earlierLines
+     */
+    public function testDoesNotReturnEarlierResponseWhenNextHeaderBlockIsCutOff(array $earlierLines)
+    {
+        $factory = new CurlFactory(1);
+        $easy = $factory->create(new Psr7\Request('GET', Server::$url), []);
+
+        self::receiveCurlHeaders($easy, $earlierLines);
+        self::receiveCurlHeaders($easy, [
+            "HTTP/1.1 200 OK\r\n",
+        ]);
+
+        try {
+            CurlFactory::finish(
+                static function () {
+                },
+                $easy,
+                $factory
+            )->wait();
+            self::fail('Expected RequestException');
+        } catch (RequestException $e) {
+            self::assertStringContainsString('cURL error 0: The connection closed before a complete response header block was received', $e->getMessage());
+            self::assertNull($e->getResponse());
+        }
+    }
+
+    public static function malformedStatusLineProvider(): iterable
+    {
+        yield 'lower-case' => ["http/1.1 200 ok\r\n"];
+        yield 'no version' => ["HTTP/foo: bar\r\n"];
+        yield 'no space after the status code' => ["HTTP/1.1 200OK\r\n"];
+    }
+
+    /**
+     * @dataProvider malformedStatusLineProvider
+     */
+    public function testDoesNotReturnEarlierResponseWhenNextStatusLineIsMalformed(string $statusLine)
+    {
+        $factory = new CurlFactory(1);
+        $easy = $factory->create(new Psr7\Request('GET', Server::$url), []);
+
+        self::receiveCurlHeaders($easy, [
+            "HTTP/1.1 401 Unauthorized\r\n",
+            "WWW-Authenticate: Negotiate\r\n",
+            "\r\n",
+            $statusLine,
+        ]);
+
+        try {
+            CurlFactory::finish(
+                static function () {
+                },
+                $easy,
+                $factory
+            )->wait();
+            self::fail('Expected RequestException');
+        } catch (RequestException $e) {
+            self::assertStringContainsString('cURL error 0: The connection closed before a complete response header block was received', $e->getMessage());
+            self::assertNull($e->getResponse());
+        }
+    }
+
+    /**
+     * @dataProvider earlierResponseProvider
+     *
+     * @param list<string> $earlierLines
+     */
+    public function testDoesNotAttachEarlierResponseWhenNextHeaderBlockFails(array $earlierLines)
+    {
+        $factory = new CurlFactory(1);
+        $easy = $factory->create(new Psr7\Request('GET', Server::$url), []);
+
+        self::receiveCurlHeaders($easy, $earlierLines);
+        self::receiveCurlHeaders($easy, [
+            "HTTP/1.1 200 OK\r\n",
+        ]);
+        $easy->errno = \CURLE_RECV_ERROR;
+
+        try {
+            CurlFactory::finish(
+                static function () {
+                },
+                $easy,
+                $factory
+            )->wait();
+            self::fail('Expected RequestException');
+        } catch (RequestException $e) {
+            self::assertStringContainsString('cURL error 56', $e->getMessage());
+            self::assertNull($e->getResponse());
+        }
+    }
+
+    public static function laterHeaderBlockProvider(): iterable
+    {
+        yield 'first line' => [
+            ["HTTP/1.1 200 OK\r\n"],
+        ];
+        yield 'interim response' => [
+            ["HTTP/1.1 100 Continue\r\n", "\r\n"],
+        ];
+        yield 'proxy connect response and first line' => [
+            ["HTTP/1.1 200 Connection established\r\n", "\r\n", "HTTP/1.1 200 OK\r\n"],
+        ];
+    }
+
+    /**
+     * @dataProvider laterHeaderBlockProvider
+     *
+     * @param list<string> $laterLines
+     */
+    public function testAttachesEarlierResponseWhenBodyRewindFailsAfterNextHeaderBlockBegan(array $laterLines)
+    {
+        $factory = new CurlFactory(1);
+        $stats = null;
+        // A body that cannot be rewound, so that the failure is not retried.
+        $stream = Psr7\Utils::streamFor('abc');
+        $stream->read(1);
+        $stream = new Psr7\NoSeekStream($stream);
+        $easy = $factory->create(new Psr7\Request('PUT', Server::$url, [], $stream), [
+            'on_stats' => static function (TransferStats $transferStats) use (&$stats) {
+                $stats = $transferStats;
+            },
+        ]);
+
+        self::receiveCurlHeaders($easy, [
+            "HTTP/1.1 401 Unauthorized\r\n",
+            "WWW-Authenticate: Negotiate\r\n",
+            "\r\n",
+        ]);
+        self::receiveCurlHeaders($easy, $laterLines);
+        $easy->errno = 65;
+
+        try {
+            CurlFactory::finish(
+                static function () {
+                },
+                $easy,
+                $factory
+            )->wait();
+            self::fail('Expected RequestException');
+        } catch (RequestException $e) {
+            self::assertStringContainsString('cURL error 65', $e->getMessage());
+            self::assertSame(401, $e->getResponse()->getStatusCode());
+            self::assertSame(401, $stats->getResponse()->getStatusCode());
+        }
+    }
+
+    public static function interimOrProxyConnectResponseProvider(): iterable
+    {
+        yield 'interim response' => [
+            [],
+            ["HTTP/1.1 103 Early Hints\r\n", "Link: </style.css>; rel=preload\r\n", "\r\n"],
+        ];
+        yield 'proxy connect response' => [
+            ['proxy' => 'http://127.0.0.1:8125'],
+            ["HTTP/1.1 200 Connection established\r\n", "\r\n"],
+        ];
+    }
+
+    /**
+     * @dataProvider interimOrProxyConnectResponseProvider
+     *
+     * @param array<string, mixed> $options
+     * @param list<string>         $lines
+     */
+    public function testDoesNotReturnInterimOrProxyConnectResponseAsTheResult(array $options, array $lines)
+    {
+        $factory = new CurlFactory(1);
+        $stats = null;
+        $easy = $factory->create(new Psr7\Request('GET', 'https://example.com'), $options + [
+            'on_stats' => static function (TransferStats $transferStats) use (&$stats) {
+                $stats = $transferStats;
+            },
+        ]);
+
+        self::receiveCurlHeaders($easy, $lines);
+
+        try {
+            CurlFactory::finish(
+                static function () {
+                },
+                $easy,
+                $factory
+            )->wait();
+            self::fail('Expected RequestException');
+        } catch (RequestException $e) {
+            self::assertStringContainsString('cURL error 0: The connection closed before a complete response header block was received', $e->getMessage());
+            self::assertNull($e->getResponse());
+            self::assertFalse($stats->hasResponse());
+        }
+    }
+
+    public static function earlierRoundProvider(): iterable
+    {
+        yield 'unauthorized' => [401, [], false];
+        // libcurl's response code is 304, which the time condition allows.
+        yield 'not modified with a time condition' => [
+            304,
+            ['curl' => [\CURLOPT_TIMECONDITION => \CURL_TIMECOND_IFMODSINCE, \CURLOPT_TIMEVALUE => 1000000000]],
+            false,
+        ];
+        // libcurl 7.80.0 and later clear the response code once the tunnel is up.
+        yield 'ok with the response code cleared' => [200, [], true];
+    }
+
+    /**
+     * @dataProvider earlierRoundProvider
+     *
+     * @param array<string, mixed> $options
+     */
+    public function testDoesNotReturnProxyConnectResponseOfLaterRound(int $status, array $options, bool $cleared)
+    {
+        Server::flush();
+        Server::enqueue([new Psr7\Response($status, ['Content-Length' => '0'])]);
+
+        $factory = new CurlFactory(1);
+        $easy = $factory->create(new Psr7\Request('GET', 'http://www.example.com'), $options + ['proxy' => Server::$url]);
+        \curl_exec($easy->handle);
+        self::assertSame($status, $easy->response->getStatusCode());
+
+        // The reply to the CONNECT of the next round, which gets no answer.
+        self::receiveCurlHeaders($easy, ["HTTP/1.1 200 Connection established\r\n", "\r\n"]);
+        if ($cleared) {
+            \curl_reset($easy->handle);
+        }
+
+        try {
+            CurlFactory::finish(
+                static function () {
+                },
+                $easy,
+                $factory
+            )->wait();
+            self::fail('Expected RequestException');
+        } catch (RequestException $e) {
+            self::assertStringContainsString('cURL error 0: The connection closed before a complete response header block was received', $e->getMessage());
+            self::assertNull($e->getResponse());
+        }
+    }
+
+    /**
+     * @dataProvider interimOrProxyConnectResponseProvider
+     *
+     * @param array<string, mixed> $options
+     * @param list<string>         $lines
+     */
+    public function testDoesNotAttachInterimOrProxyConnectResponseToException(array $options, array $lines)
+    {
+        $factory = new CurlFactory(1);
+        $stats = null;
+        $easy = $factory->create(new Psr7\Request('GET', 'https://example.com'), $options + [
+            'on_stats' => static function (TransferStats $transferStats) use (&$stats) {
+                $stats = $transferStats;
+            },
+        ]);
+
+        self::receiveCurlHeaders($easy, $lines);
+        $easy->errno = \CURLE_RECV_ERROR;
+
+        try {
+            CurlFactory::finish(
+                static function () {
+                },
+                $easy,
+                $factory
+            )->wait();
+            self::fail('Expected RequestException');
+        } catch (RequestException $e) {
+            self::assertNull($e->getResponse());
+            self::assertFalse($stats->hasResponse());
+        }
+    }
+
+    public function testDoesNotAttachProxyConnectResponseToExceptionWhenStatusLineIsRejected()
+    {
+        $factory = new CurlFactory(1);
+        $easy = $factory->create(new Psr7\Request('GET', 'https://example.com'), ['proxy' => 'http://127.0.0.1:8125']);
+
+        self::receiveCurlHeaders($easy, ["HTTP/1.1 200 Connection established\r\n", "\r\n"]);
+        // libcurl takes the response code from a status line before it
+        // rejects the line, which the header callback then never sees.
+        $easy->handle = self::createRedirectedHandle();
+        self::assertSame(200, \curl_getinfo($easy->handle, \CURLINFO_HTTP_CODE));
+        $easy->errno = \CURLE_RECV_ERROR;
+
+        try {
+            CurlFactory::finish(
+                static function () {
+                },
+                $easy,
+                $factory
+            )->wait();
+            self::fail('Expected RequestException');
+        } catch (RequestException $e) {
+            self::assertNull($e->getResponse());
+        }
+    }
+
+    public function testAttachesFinalResponseToExceptionThroughProxy()
+    {
+        Server::flush();
+        // The body is cut short.
+        Server::enqueueRawBytes("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n");
+
+        $handler = new Handler\CurlHandler();
+
+        try {
+            $handler(new Psr7\Request('GET', 'http://www.example.com'), ['proxy' => Server::$url])->wait();
+            self::fail('Expected RequestException');
+        } catch (RequestException $e) {
+            self::assertSame(200, $e->getResponse()->getStatusCode());
+        }
+    }
+
+    public function testAttachesProxyResponseToExceptionWhenTunnelIsRefused()
+    {
+        $factory = new CurlFactory(1);
+        $easy = $factory->create(new Psr7\Request('GET', 'https://example.com'), ['proxy' => 'http://127.0.0.1:8125']);
+
+        self::receiveCurlHeaders($easy, [
+            "HTTP/1.1 407 Proxy Authentication Required\r\n",
+            "\r\n",
+        ]);
+        $easy->errno = \CURLE_RECV_ERROR;
+
+        try {
+            CurlFactory::finish(
+                static function () {
+                },
+                $easy,
+                $factory
+            )->wait();
+            self::fail('Expected RequestException');
+        } catch (RequestException $e) {
+            self::assertSame(407, $e->getResponse()->getStatusCode());
+        }
+    }
+
+    public function testAttachesInterimResponseToExceptionWhenOnHeadersFails()
+    {
+        $factory = new CurlFactory(1);
+        $easy = $factory->create(new Psr7\Request('GET', Server::$url), [
+            'on_headers' => static function () {
+                throw new \Exception('test');
+            },
+        ]);
+
+        $header = $_SERVER['_curl'][\CURLOPT_HEADERFUNCTION];
+        $header($easy->handle, "HTTP/1.1 103 Early Hints\r\n");
+        self::assertSame(-1, $header($easy->handle, "\r\n"));
+        $easy->errno = \CURLE_WRITE_ERROR;
+
+        try {
+            CurlFactory::finish(
+                static function () {
+                },
+                $easy,
+                $factory
+            )->wait();
+            self::fail('Expected RequestException');
+        } catch (RequestException $e) {
+            self::assertStringContainsString('An error was encountered during the on_headers event', $e->getMessage());
+            self::assertSame(103, $e->getResponse()->getStatusCode());
+        }
+    }
+
+    public static function finalResponseProvider(): iterable
+    {
+        yield 'switching protocols' => [
+            ["HTTP/1.1 101 Switching Protocols\r\n", "Upgrade: websocket\r\n", "\r\n"],
+            101,
+        ];
+        yield 'proxy authentication required' => [
+            ["HTTP/1.1 407 Proxy Authentication Required\r\n", "\r\n"],
+            407,
+        ];
+    }
+
+    /**
+     * @dataProvider finalResponseProvider
+     *
+     * @param list<string> $lines
+     */
+    public function testReturnsFinalResponseThroughProxy(array $lines, int $status)
+    {
+        $factory = new CurlFactory(1);
+        $easy = $factory->create(new Psr7\Request('GET', 'http://example.com'), ['proxy' => 'http://127.0.0.1:8125']);
+
+        self::receiveCurlHeaders($easy, $lines);
+
+        $response = CurlFactory::finish(
+            static function () {
+            },
+            $easy,
+            $factory
+        )->wait();
+
+        self::assertSame($status, $response->getStatusCode());
+    }
+
+    public static function proxiedStatusLineProvider(): iterable
+    {
+        yield 'parsed by libcurl' => ["HTTP/1.1 204 No Content\r\n\r\n"];
+        // libcurl 7.80.0 rejects such a line unless a response code is already set.
+        yield 'not parsed by libcurl' => ["HTTP/1.1 100 Continue\r\n\r\nhttp/1.1 204 No Content\r\n\r\n"];
+        yield 'after an interim response' => ["HTTP/1.1 103 Early Hints\r\n\r\nHTTP/1.1 204 No Content\r\n\r\n"];
+    }
+
+    /**
+     * @dataProvider proxiedStatusLineProvider
+     */
+    public function testReturnsSuccessfulResponseThroughProxy(string $bytes)
+    {
+        Server::flush();
+        Server::enqueueRawBytes($bytes);
+
+        $handler = new Handler\CurlHandler();
+        $response = $handler(new Psr7\Request('GET', 'http://www.example.com'), ['proxy' => Server::$url])->wait();
+
+        self::assertSame(204, $response->getStatusCode());
+    }
+
+    public function testReturnsSuccessfulResponseThroughProxyWhenStatusLineFollowsTrailer()
+    {
+        Server::flush();
+        Server::enqueue([
+            new Psr7\Response(401, ['Content-Length' => '0']),
+            new Psr7\Response(204),
+        ]);
+
+        $factory = new CurlFactory(1);
+        $easy = $factory->create(new Psr7\Request('GET', 'http://www.example.com'), ['proxy' => Server::$url]);
+        \curl_exec($easy->handle);
+        self::assertSame(401, $easy->response->getStatusCode());
+
+        // A trailer of the response that libcurl answered. No blank line
+        // follows it, so the next status line arrives in the same block.
+        self::receiveCurlHeaders($easy, ["HTTP/1.1 100 Continue: x\r\n"]);
+        \curl_exec($easy->handle);
+
+        $response = CurlFactory::finish(
+            static function () {
+            },
+            $easy,
+            $factory
+        )->wait();
+
+        self::assertSame(204, $response->getStatusCode());
+    }
+
+    public function testReturnsResponseThatFailsTimeConditionThroughProxy()
+    {
+        Server::flush();
+        Server::enqueue([new Psr7\Response(200, ['Last-Modified' => 'Mon, 01 Jan 2001 00:00:00 GMT'], 'test')]);
+
+        $stats = null;
+        $handler = new Handler\CurlHandler();
+        $response = $handler(new Psr7\Request('GET', 'http://www.example.com'), [
+            'proxy' => Server::$url,
+            'curl' => [
+                \CURLOPT_TIMECONDITION => \CURL_TIMECOND_IFMODSINCE,
+                \CURLOPT_TIMEVALUE => 1000000000,
+            ],
+            'on_stats' => static function (TransferStats $transferStats) use (&$stats) {
+                $stats = $transferStats;
+            },
+        ])->wait();
+
+        self::assertSame(200, $response->getStatusCode());
+        // libcurl withholds the body and reports a response code of its own.
+        self::assertSame(304, $stats->getHandlerStat('http_code'));
+    }
+
+    public function testUnfoldsResponseHeaderLines()
+    {
+        $factory = new CurlFactory(1);
+        $easy = $factory->create(new Psr7\Request('GET', Server::$url), []);
+
+        try {
+            self::receiveCurlHeaders($easy, [
+                "HTTP/1.1 200 OK\r\n",
+                "X-Foo: bar\r\n",
+                " Set-Cookie: a=b\r\n",
+                "\r\n",
+            ]);
+
+            self::assertNotNull($easy->response);
+            self::assertSame(['X-Foo' => ['bar Set-Cookie: a=b']], $easy->response->getHeaders());
+        } finally {
+            $factory->release($easy);
+        }
+    }
+
     public function testStartsFreshHeaderBlockAfterIntermediateTrailerFields()
     {
         $factory = new CurlFactory(1);
@@ -5765,7 +7357,7 @@ class CurlFactoryTest extends TestCase
         }
     }
 
-    public function testDoesNotStartFreshHeaderBlockForMalformedHttpTrailerLine()
+    public function testDoesNotStartFreshHeaderBlockForIndentedHttpTrailerLine()
     {
         $factory = new CurlFactory(1);
         $onHeadersCalls = 0;
@@ -5783,10 +7375,6 @@ class CurlFactoryTest extends TestCase
                 "Content-Type: text/plain\r\n",
                 "\r\n",
                 " HTTP/1.1 204 No Content\r\n",
-                "HTTP/1.1\t204 No Content\r\n",
-                "HTTP/1.1  204 No Content\r\n",
-                "HTTP/foo: not a status line\r\n",
-                "HTTP/1.1 200abc Weird: not a status line\r\n",
                 "Foo: bar\r\n",
                 "\r\n",
             ]);
@@ -5866,8 +7454,6 @@ class CurlFactoryTest extends TestCase
                 "Bad: value\rmore\r\n",
                 "Bad: value\nmore\r\n",
                 "Bad: value\x7F\r\n",
-                "HTTP/1.1\t200 OK\r\n",
-                "HTTP/1.1  200 OK\r\n",
                 " folded-continuation\r\n",
                 "junk-no-colon\r\n",
                 "X-Valid-After: ok\r\n",
@@ -6191,6 +7777,212 @@ class CurlFactoryTest extends TestCase
         }
     }
 
+    public function testReleasesHandleWhenProgressThrows()
+    {
+        Server::flush();
+        Server::enqueue([
+            new Psr7\Response(200, ['X-Foo' => 'bar'], 'abc 123'),
+        ]);
+        $events = [];
+        $sentinel = new \RuntimeException('progress failed');
+        $handler = new Handler\CurlHandler(['handle_factory' => self::recordingHandleFactory($events)]);
+
+        try {
+            $handler(new Psr7\Request('GET', Server::$url), [
+                'progress' => static function () use (&$events, $sentinel) {
+                    $events[] = 'progress';
+                    throw $sentinel;
+                },
+                'on_stats' => static function () use (&$events) {
+                    $events[] = 'on_stats';
+                },
+            ]);
+            self::fail('Expected RuntimeException');
+        } catch (\RuntimeException $e) {
+            self::assertSame($sentinel, $e);
+        }
+
+        self::assertSame(['progress', 'release'], $events);
+    }
+
+    public function testReleasesHandleWhenRawCallbackThrows()
+    {
+        if (!\defined('CURLOPT_PREREQFUNCTION')) {
+            self::markTestSkipped('CURLOPT_PREREQFUNCTION is not available.');
+        }
+
+        Server::flush();
+        Server::enqueue([
+            new Psr7\Response(200, ['X-Foo' => 'bar'], 'abc 123'),
+        ]);
+        $events = [];
+        $sentinel = new \RuntimeException('prereq failed');
+        $handler = new Handler\CurlHandler(['handle_factory' => self::recordingHandleFactory($events)]);
+
+        try {
+            $handler(new Psr7\Request('GET', Server::$url), [
+                'curl' => [
+                    (int) \constant('CURLOPT_PREREQFUNCTION') => static function () use (&$events, $sentinel) {
+                        $events[] = 'prereq';
+                        throw $sentinel;
+                    },
+                ],
+            ]);
+            self::fail('Expected RuntimeException');
+        } catch (\RuntimeException $e) {
+            self::assertSame($sentinel, $e);
+        }
+
+        self::assertSame(['prereq', 'release'], $events);
+    }
+
+    public function testDiscardsHandleWhenProgressThrows()
+    {
+        Server::flush();
+        Server::enqueue([
+            new Psr7\Response(200, ['X-Foo' => 'bar'], 'abc 123'),
+            new Psr7\Response(200, ['X-Foo' => 'bar'], 'abc 123'),
+        ]);
+        $sentinel = new \RuntimeException('progress failed');
+        $factory = new CurlFactory(3);
+        $handler = new Handler\CurlHandler(['handle_factory' => $factory]);
+
+        try {
+            $handler(new Psr7\Request('GET', Server::$url), [
+                'progress' => static function () use ($sentinel) {
+                    throw $sentinel;
+                },
+            ]);
+            self::fail('Expected RuntimeException');
+        } catch (\RuntimeException $e) {
+            self::assertSame($sentinel, $e);
+        }
+
+        self::assertCount(0, self::readIdleHandles($factory));
+
+        $response = $handler(new Psr7\Request('GET', Server::$url), [])->wait();
+        self::assertSame(200, $response->getStatusCode());
+        self::assertCount(1, self::readIdleHandles($factory));
+    }
+
+    public function testPreservesProgressThrowableWhenReleaseFailsDuringCleanup()
+    {
+        Server::flush();
+        Server::enqueue([
+            new Psr7\Response(200, ['X-Foo' => 'bar'], 'abc 123'),
+        ]);
+        $sentinel = new \Error('progress failed');
+        $throwingFactory = new class implements CurlFactoryInterface {
+            /** @var int */
+            public $released = 0;
+
+            /** @var CurlFactory */
+            private $factory;
+
+            public function __construct()
+            {
+                $this->factory = new CurlFactory(1);
+            }
+
+            public function create(RequestInterface $request, array $options): EasyHandle
+            {
+                return $this->factory->create($request, $options);
+            }
+
+            public function release(EasyHandle $easy): void
+            {
+                ++$this->released;
+                $this->factory->release($easy);
+
+                throw new \LogicException('release failed');
+            }
+        };
+        $handler = new Handler\CurlHandler(['handle_factory' => $throwingFactory]);
+
+        try {
+            $handler(new Psr7\Request('GET', Server::$url), [
+                'progress' => static function () use ($sentinel) {
+                    throw $sentinel;
+                },
+            ]);
+            self::fail('Expected Error');
+        } catch (\Error $e) {
+            self::assertSame($sentinel, $e);
+        }
+
+        self::assertSame(1, $throwingFactory->released);
+    }
+
+    public function testReportsFirstThrowableWhenProgressThrowsDuringAbort()
+    {
+        Server::flush();
+        Server::enqueue([
+            new Psr7\Response(200, ['X-Foo' => 'bar'], 'abc 123'),
+        ]);
+        $sentinel = new \RuntimeException('sink failed');
+        $sinkFailed = false;
+        $handler = new Handler\CurlHandler();
+
+        try {
+            $handler(new Psr7\Request('GET', Server::$url), [
+                'sink' => Psr7\FnStream::decorate(Psr7\Utils::streamFor(), [
+                    'write' => static function () use (&$sinkFailed, $sentinel): int {
+                        $sinkFailed = true;
+
+                        throw $sentinel;
+                    },
+                ]),
+                // libcurl still reports progress after the failed write.
+                'progress' => static function () use (&$sinkFailed) {
+                    if ($sinkFailed) {
+                        throw new \LogicException('progress failed');
+                    }
+                },
+            ]);
+            self::fail('Expected RuntimeException');
+        } catch (\RuntimeException $e) {
+            self::assertSame($sentinel, $e);
+        }
+    }
+
+    public function testReportsFirstThrowableWhenSinkThrowsAfterRequestBody()
+    {
+        $sentinel = new \RuntimeException('read failed');
+        $body = Psr7\FnStream::decorate(Psr7\Utils::streamFor('foo'), [
+            'getSize' => static function () {
+                return null;
+            },
+            'read' => static function () use ($sentinel) {
+                throw $sentinel;
+            },
+        ]);
+        $factory = new CurlFactory(1);
+        $easy = $factory->create(new Psr7\Request('PUT', Server::$url, [], $body), [
+            'sink' => Psr7\FnStream::decorate(Psr7\Utils::streamFor(), [
+                'write' => static function () {
+                    throw new \LogicException('sink failed');
+                },
+            ]),
+        ]);
+
+        // PHP before 8.1.17 and 8.2.4 takes the read callback's abort for
+        // the end of the body, so a response can still reach the sink.
+        $_SERVER['_curl'][\CURLOPT_READFUNCTION]($easy->handle, null, 3);
+        $_SERVER['_curl'][\CURLOPT_WRITEFUNCTION]($easy->handle, 'abc');
+
+        try {
+            CurlFactory::finish(
+                static function () {
+                },
+                $easy,
+                $factory
+            );
+            self::fail('Expected RuntimeException');
+        } catch (\RuntimeException $e) {
+            self::assertSame($sentinel, $e);
+        }
+    }
+
     public function testReleasesHandleWhenOnStatsThrowsOnSuccessfulTransfer()
     {
         Server::flush();
@@ -6402,6 +8194,45 @@ class CurlFactoryTest extends TestCase
         self::assertArrayHasKey('appconnect_time', $gotStats->getHandlerStats());
     }
 
+    public function testRedactsPasswordInOnStatsHandlerStatsUrls(): void
+    {
+        Server::flush();
+        // libcurl 8.23.0 and later remove user info themselves, but not from a Location they cannot parse.
+        Server::enqueue([new Psr7\Response(302, ['Location' => 'http://user:secret@example.com:bad/next', 'Content-Length' => '0'])]);
+        $req = new Psr7\Request('GET', (new Psr7\Uri(Server::$url))->withUserInfo('user', 'secret'));
+        $gotStats = null;
+        $handler = new Handler\CurlHandler();
+        $promise = $handler($req, [
+            'on_stats' => static function (TransferStats $stats) use (&$gotStats) {
+                $gotStats = $stats;
+            },
+        ]);
+        $promise->wait();
+        $handlerStats = $gotStats->getHandlerStats();
+        self::assertStringNotContainsString('secret', $handlerStats['url']);
+        self::assertSame('http://user:***@example.com:bad/next', $handlerStats['redirect_url']);
+    }
+
+    public function testRedactsCurlOptionPasswordInOnStatsHandlerStatsRedirectUrl(): void
+    {
+        Server::flush();
+        Server::enqueue([new Psr7\Response(302, ['Location' => '/next', 'Content-Length' => '0'])]);
+        $req = new Psr7\Request('GET', Server::$url);
+        $gotStats = null;
+        $handler = new Handler\CurlHandler();
+        $promise = $handler($req, [
+            // libcurl 7.62.0 to 8.20.0 resolve a relative Location against a URL that holds these credentials.
+            'curl' => [\CURLOPT_HTTPAUTH => \CURLAUTH_DIGEST, \CURLOPT_USERPWD => 'user:secret'],
+            'on_stats' => static function (TransferStats $stats) use (&$gotStats) {
+                $gotStats = $stats;
+            },
+        ]);
+        $promise->wait();
+        $redirectUrl = $gotStats->getHandlerStats()['redirect_url'];
+        self::assertStringEndsWith('/next', $redirectUrl);
+        self::assertStringNotContainsString('secret', $redirectUrl);
+    }
+
     public function testRewindsBodyIfPossible()
     {
         $body = Psr7\Utils::streamFor(\str_repeat('x', 1024 * 1024 * 2));
@@ -6570,6 +8401,46 @@ class CurlFactoryTest extends TestCase
         } finally {
             self::setCurlVersionInfo($previousVersionInfo);
         }
+    }
+
+    private static function requestWithMethod(string $method): RequestInterface
+    {
+        return new class($method) extends Psr7\Request {
+            /** @var string */
+            private $unvalidatedMethod;
+
+            public function __construct(string $method)
+            {
+                parent::__construct('GET', Server::$url);
+
+                $this->unvalidatedMethod = $method;
+            }
+
+            public function getMethod(): string
+            {
+                return $this->unvalidatedMethod;
+            }
+        };
+    }
+
+    private static function requestWithUnvalidatedHeader(string $name, string $value): RequestInterface
+    {
+        return new class($name, $value) extends Psr7\Request {
+            /** @var array<string, string[]> */
+            private $unvalidatedHeaders;
+
+            public function __construct(string $name, string $value)
+            {
+                parent::__construct('GET', Server::$url);
+
+                $this->unvalidatedHeaders = [$name => [$value]];
+            }
+
+            public function getHeaders(): array
+            {
+                return parent::getHeaders() + $this->unvalidatedHeaders;
+            }
+        };
     }
 
     private static function proxyHeaderOption(): int
@@ -6766,6 +8637,25 @@ class CurlFactoryTest extends TestCase
         }
 
         return \CURL_VERSION_SSL;
+    }
+
+    /**
+     * @return resource|\CurlHandle
+     */
+    private static function createRedirectedHandle()
+    {
+        Server::flush();
+        Server::enqueue([
+            new Psr7\Response(302, ['Location' => Server::$url]),
+            new Psr7\Response(200),
+        ]);
+
+        $handle = \curl_init(Server::$url);
+        \curl_setopt_array($handle, [\CURLOPT_FOLLOWLOCATION => true, \CURLOPT_RETURNTRANSFER => true]);
+        \curl_exec($handle);
+        self::assertGreaterThan(0.0, \curl_getinfo($handle, \CURLINFO_REDIRECT_TIME));
+
+        return $handle;
     }
 
     /**

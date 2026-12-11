@@ -171,6 +171,9 @@ class UriTest extends TestCase
         yield 'userinfo after port' => ['http://[::1]:80@evil/'];
         yield 'userinfo after empty port' => ['http://[::1]:@evil/'];
         yield 'non-numeric port' => ['http://[::1]:80x/'];
+        yield 'encoded closing bracket before port' => ['http://[::1%5D:8080]:9090/'];
+        yield 'closing bracket after port with userinfo' => ['http://user@[::1]:8080]:9090/'];
+        yield 'closing bracket after port in network-path reference' => ['//[::1]:8080]:9090/'];
         yield 'trailing bytes' => ['http://[::1]foo/'];
     }
 
@@ -233,7 +236,7 @@ class UriTest extends TestCase
     /**
      * @dataProvider getNonPathNoSchemeReferencesWithColon
      */
-    public function testNonPathNoSchemeReferencesWithColonKeepExistingParsing(string $input, string $scheme, string $authority, string $host, ?int $port, string $path, string $query, string $fragment): void
+    public function testParsesNonPathNoSchemeReferencesWithColon(string $input, string $scheme, string $authority, string $host, ?int $port, string $path, string $query, string $fragment, ?string $expectedString = null): void
     {
         $uri = new Uri($input);
 
@@ -244,14 +247,18 @@ class UriTest extends TestCase
         self::assertSame($path, $uri->getPath());
         self::assertSame($query, $uri->getQuery());
         self::assertSame($fragment, $uri->getFragment());
-        self::assertSame($input, (string) $uri);
+        self::assertSame($expectedString ?? $input, (string) $uri);
     }
 
     public static function getNonPathNoSchemeReferencesWithColon(): iterable
     {
         return [
             ['foo:bar/baz', 'foo', '', '', null, 'bar/baz', '', ''],
+            ['host:123/foo:0', '', 'host:123', 'host', 123, '/foo:0', '', '', '//host:123/foo:0'],
             ['//host:123/foo:0', '', 'host:123', 'host', 123, '/foo:0', '', ''],
+            ['//host/foo:0', '', 'host', 'host', null, '/foo:0', '', ''],
+            ['/foo:0', '', '', '', null, '/foo:0', '', ''],
+            ['/foo:0/bar', '', '', '', null, '/foo:0/bar', '', ''],
             ['?q=foo:0', '', '', '', null, '', 'q=foo:0', ''],
             ['#foo:0', '', '', '', null, '', '', 'foo:0'],
             ['https://example.com/foo:0', 'https', 'example.com', 'example.com', null, '/foo:0', '', ''],
@@ -364,8 +371,11 @@ class UriTest extends TestCase
         yield ['a#b'];
         yield ['example.com:8080'];
         yield ['a\\b'];
+        yield ['['];
         yield ['[::1'];
         yield ['::1]'];
+        yield ['[::1]:8080]'];
+        yield ['[a]b]'];
         yield ["a\x01b"];
     }
 
@@ -1105,7 +1115,6 @@ class UriTest extends TestCase
         self::assertSame('[::1]', (new Uri())->withHost('[::1]')->getHost());
         self::assertSame('127.0.0.1', (new Uri())->withHost('127.0.0.1')->getHost());
         self::assertSame('[a:b]', (new Uri())->withHost('[a:b]')->getHost());
-        self::assertSame('[a]b]', (new Uri())->withHost('[a]b]')->getHost());
         self::assertSame('[]', (new Uri())->withHost('[]')->getHost());
         self::assertSame('яндекс.рф', (new Uri())->withHost('яндекс.рф')->getHost());
     }
