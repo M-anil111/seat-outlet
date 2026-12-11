@@ -107,10 +107,12 @@ function soBackgroundShouldYield(): bool {
 
 /** The cron scripts: stop quietly (exit 0, so no failure mail) when the server is busy or short of memory. */
 function soCronYieldIfBusy(string $job): void {
-    if (soBackgroundShouldYield()) {
+    $cpuBusy = soServerBusy();
+    if ($cpuBusy || soMemoryTight()) {
         $l = function_exists('sys_getloadavg') ? @sys_getloadavg() : [0];
         $mem = soMemoryFreeFraction();
-        echo $job . ': the server is busy (load ' . round((float) ($l[0] ?? 0), 2) . ($mem !== null ? ', ' . round($mem * 100) . '% memory free' : '') . '), skipping this run; the next run will do the work.' . "\n";
+        $why = $cpuBusy ? 'the server is busy (load ' . round((float) ($l[0] ?? 0), 2) . ')' : 'the server is short of memory (' . ($mem !== null ? round($mem * 100) : '?') . '% free)';
+        echo $job . ': ' . $why . ', skipping this run; the next run will do the work.' . "\n";
         exit(0);
     }
 }

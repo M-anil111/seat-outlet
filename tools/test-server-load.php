@@ -75,6 +75,7 @@ if (soMemoryFreeFraction() !== null) {
 putenv('SO_BG_MIN_FREE_PERCENT=not-a-number');
 slCheck('memory: a bad environment value falls back to 12 (8% free is tight, 20% is not)', [soMemoryTight(0.08), soMemoryTight(0.20)], [true, false]);
 putenv('SO_BG_MIN_FREE_PERCENT');
+slCheck('the skip message names memory when memory is the reason', (function () { putenv('SO_BG_MIN_FREE_PERCENT=101'); if (soMemoryFreeFraction() === null) { putenv('SO_BG_MIN_FREE_PERCENT'); return true; } $o = shell_exec('SO_BG_MIN_FREE_PERCENT=101 SO_BG_MAX_LOAD=100000 php -r ' . escapeshellarg("require " . var_export(dirname(__DIR__) . '/inc/server-load.php', true) . "; soCronYieldIfBusy('zq');") . ' 2>&1'); putenv('SO_BG_MIN_FREE_PERCENT'); return strpos((string) $o, 'short of memory') !== false; })(), true);
 slCheck('soBackgroundShouldYield follows the CPU rule too', (function () { putenv('SO_BG_MAX_LOAD=-1'); $r = soBackgroundShouldYield(); putenv('SO_BG_MAX_LOAD'); return $r; })(), true);
 
 // Heartbeat.
@@ -99,6 +100,9 @@ foreach (['send-alerts', 'send-price-alerts', 'indexnow'] as $job) {
     $out = []; $rc = 0;
     exec('SO_BG_MAX_LOAD=-1 SO_INDEXNOW_KEY=zqtestkey12345 php ' . escapeshellarg($root . '/cron/' . $job . '.php') . ' --help 2>&1', $out, $rc);
     slCheck("$job --help answers even when the server is busy", [$rc, strpos(implode("\n", $out), 'Usage') !== false], [0, true]);
+    $out = []; $rc = 0;
+    exec('SO_BG_MAX_LOAD=-1 SO_INDEXNOW_KEY=zqtestkey12345 php ' . escapeshellarg($root . '/cron/' . $job . '.php') . ' 2>&1', $out, $rc);
+    slCheck("$job: a real run exits 0 and says it skipped because the server is busy", [$rc, strpos(implode("\n", $out), 'the server is busy') !== false], [0, true]);
     $src = (string) file_get_contents($root . '/cron/' . $job . '.php');
     slCheck("$job yields only after the options are read and only when not a dry run", strpos($src, "if (!\$dry) soCronYieldIfBusy('$job')") > strpos($src, "\$dry = isset(\$opts['dry-run'])"), true);
 }
