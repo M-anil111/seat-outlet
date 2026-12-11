@@ -7,6 +7,16 @@
  * clean URL slug of an event it returns (the same registration every listing page does).
  * The rules and the logic are in inc/mcp-events.php (docs/mcp-events.md has the setup and the limits).
  */
+// The switch first, before the application (and its database connection) is loaded: a switched-off server must be a plain 404 even if the
+// database is down. inc/env.local.php is where the host sets SO_MCP (the same file functions.php loads; robots.php does the same).
+foreach ([__DIR__ . '/inc/env.local.php', __DIR__ . '/../inc/env.local.php'] as $mcpEnvFile) {
+    if (is_file($mcpEnvFile)) { require_once $mcpEnvFile; break; }
+}
+if (trim((string) getenv('SO_MCP')) !== '1') {
+    http_response_code(404);
+    header('Cache-Control: no-store');
+    exit;
+}
 require_once __DIR__ . '/functions.php';
 require_once __DIR__ . '/inc/mcp-events.php';
 require_once __DIR__ . '/inc/tn-bulk-read.php';
@@ -18,8 +28,6 @@ $mcpSend = static function (int $status, array $headers, string $body): void {
     exit;
 };
 $mcpPlain = ['Content-Type' => 'application/json; charset=UTF-8', 'Cache-Control' => 'no-store', 'X-Content-Type-Options' => 'nosniff'];
-
-if (!soMcpEnabled()) { $mcpSend(404, ['Cache-Control' => 'no-store'], ''); }   // not switched on: the address does not exist
 
 // Never compete with visitors: while the server is busy or short of memory, say so and let the client come back.
 if (soBackgroundShouldYield()) {
