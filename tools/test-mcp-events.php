@@ -144,10 +144,10 @@ $mcpT('get_event returns the event', [$g['structuredContent']['event']['name'], 
 foreach ([9300003, 9300004, 9300005, 1] as $gone) $mcpT("get_event $gone (past, test, sold out, unknown) is a clear error", $call('get_event', ['event_id' => $gone])['isError'], true);
 foreach ([['event_id' => '9300002'], ['event_id' => 0], ['event_id' => 2.5], [], ['event_id' => 1, 'x' => 1]] as $bad) $mcpT('get_event refuses ' . json_encode($bad), $call('get_event', $bad)['isError'], true);
 $slugsAfter = (int) MYSQLI->query('SELECT COUNT(*) FROM url_slugs')->fetch_row()[0];
-$mcpT('the only rows written are the clean slugs of events that were returned (at most one each)', $slugsAfter - $slugsBefore > 0 && $slugsAfter - $slugsBefore <= 8, true);
+$mcpT('the only rows written are the clean slugs of events that were returned (at most one each)', ($slugsAfter - $slugsBefore > 0 && $slugsAfter - $slugsBefore <= 8) ? 'ok' : 'rows added: ' . ($slugsAfter - $slugsBefore), 'ok');
 $call('search_events', ['query' => 'zq mcp rock', 'city' => 'Zqmcpville', 'limit' => 10]); $call('get_event', ['event_id' => 9300002]);
 $mcpT('repeating the searches writes nothing more', (int) MYSQLI->query('SELECT COUNT(*) FROM url_slugs')->fetch_row()[0], $slugsAfter);
-$mcpT('the link uses the clean slug, not the old name-and-id form', preg_match('#/event/zq-mcp-rock-night[a-z0-9-]*$#', $e['url']) === 1 && strpos($e['url'], '9300001') === false, true);
+$mcpT('the link uses the clean slug, not the old name-and-id form', (preg_match('#/event/zq-mcp-rock-night[a-z0-9-]*$#', $e['url']) === 1 && strpos($e['url'], '9300001') === false) ? 'ok' : $e['url'], 'ok');
 MYSQLI->query("DELETE FROM url_slugs WHERE type = 'event' AND ext_id BETWEEN '9300001' AND '9300099'");
 MYSQLI->query('DELETE FROM tn_bulk_events WHERE event_id BETWEEN 9300001 AND 9300099');
 
