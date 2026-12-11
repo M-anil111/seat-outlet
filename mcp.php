@@ -9,8 +9,12 @@
  */
 // The switch first, before the application (and its database connection) is loaded: a switched-off server must be a plain 404 even if the
 // database is down. inc/env.local.php is where the host sets SO_MCP (the same file functions.php loads; robots.php does the same).
-foreach ([__DIR__ . '/inc/env.local.php', __DIR__ . '/../inc/env.local.php'] as $mcpEnvFile) {
-    if (is_file($mcpEnvFile)) { require_once $mcpEnvFile; break; }
+foreach ([__DIR__ . '/inc/env.local.php', __DIR__ . '/../inc/env.local.php'] as $mcpEnvFile) {   // the same two files, in the same order, as db/config.php
+    if (is_file($mcpEnvFile)) {
+        require_once $mcpEnvFile;
+        $mcpPass = getenv('DB_PASS');
+        if ($mcpPass !== false && $mcpPass !== '') { break; }   // a complete file ends the search; an incomplete one is followed by the parent's
+    }
 }
 if (trim((string) getenv('SO_MCP')) !== '1') {
     http_response_code(404);
