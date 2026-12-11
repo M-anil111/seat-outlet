@@ -327,6 +327,8 @@ jobs:
         run: php tools/test-event-when.php
       - name: Pages do not scroll themselves on load (the date strip reveals its pill sideways only)
         run: php tools/test-no-autoscroll.php
+      - name: The events server for AI assistants (mcp.php) is read-only, limited, off by default and makes no ticket call
+        run: php tools/test-mcp-events.php
       - name: llms.txt follows the format, uses only relative links to pages the site itself links to, and never points at a robots.txt-blocked path
         run: php tools/test-llms-txt.php
       - name: Right-column tools (next up, quick filters, quick find) state only facts and are wired into the pages
