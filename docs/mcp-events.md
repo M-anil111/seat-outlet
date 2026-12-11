@@ -37,7 +37,7 @@ The address is `https://<host>/mcp` (the vhost's `@ext` rewrite serves it as `mc
 
 ## Listing it (owner)
 
-Use the canonical host `seatoutlet.com` everywhere: the live vhost 301-redirects `www` to it, and AI clients do not follow a redirect on a POST. Before listing, check that no Cloudflare rule (bot fight, managed challenge, WAF) blocks `POST /mcp` from Anthropic or OpenAI addresses.
+Use the canonical host `seatoutlet.com` everywhere: the live vhost 301-redirects `www` to it, and an AI client may reject or mishandle a redirect on a POST, so register the final URL. Before listing, check that no Cloudflare rule (bot fight, managed challenge, WAF) blocks `POST /mcp` from Anthropic or OpenAI addresses.
 
 Checked against the vendors' own pages on 11 Dec 2026. Re-read them before submitting, because both change.
 
