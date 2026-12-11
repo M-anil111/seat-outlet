@@ -19,6 +19,7 @@ $ev = (string) file_get_contents($root . '/event.php');
 llmsCheck('the summary says it is a resale marketplace, as event.php does', stripos($txt, 'resale marketplace') !== false && stripos($ev, 'resale marketplace') !== false);
 llmsCheck('the summary says prices are set by sellers and in USD, as event.php does', stripos($txt, 'set by sellers') !== false && stripos($txt, 'USD') !== false && stripos($ev, 'Prices are set by sellers') !== false && stripos($ev, 'All prices in USD') !== false);
 llmsCheck('event.php really omits prices on a saved copy and says so (the claim in llms.txt)', strpos($ev, 'Ticket prices are not shown from a saved copy') !== false && strpos($ev, '$eventLowPrice !== \'\' && $evAsOf === null') !== false);
+llmsCheck('event.php shows the date, venue and place only when it has them (the qualification in llms.txt)', strpos($ev, '<?php if ($eventTimestamp) {') !== false && strpos($ev, '<?php if ($eventVenueName !== \'\' && $eventVenueParts) {') !== false && strpos($ev, '<?php if ($evPlaceParts) {') !== false);
 llmsCheck('the date, venue and city claim is qualified (event.php leaves each out when the listing has none)', stripos($txt, 'when the listing provides them') !== false);
 llmsCheck('it does not promise a highest price or that every page shows a price (a saved copy shows none)', stripos($txt, 'highest') === false && stripos($txt, 'saved copy shows no prices') !== false);
 
